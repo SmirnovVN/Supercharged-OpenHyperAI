@@ -732,7 +732,7 @@ end
 -- `tier`: "ask" (default) / "force-near" / "force-all"; `count`: pings in a row (1 for a chat command); `acked`:
 -- bots that already said their line for this ping chain (they don't say it again; order.acked starts as a copy and
 -- NoteObey adds each bot that says it).
-function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked)
+function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked, revision)
 	tier = kind == "danger" and "ask" or (tier or "ask")
 	state.nextId = state.nextId + 1
 	local lane = found.lane
@@ -746,7 +746,7 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked)
 	end
 	local cands = Candidates(loc, lane)
 	if aiabNative and GetTeam()==TEAM_RADIANT then
-		require(GetScriptDirectory().."/aiab_calls").candidates(Fu.Role,cands,via,tier)
+		require(GetScriptDirectory().."/aiab_calls").candidates(Fu.Role,cands,via,tier,revision)
 	end
 	local aliveAllies = 0
 	for slot = 1, #GetTeamPlayers(GetTeam()) do
@@ -806,6 +806,7 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked)
 	end
 	local order = {
 		id = state.nextId,
+		b1Revision = revision or (aiabNative and Fu.Role.aiabRevision) or 0,
 		kind = kind,
 		via = via,
 		tier = tier,
@@ -958,6 +959,7 @@ function Orders.OnChat(chatEvent)
 		all = command.all,
 		cmd = command.cmd,
 		senderId = senderId,
+		b1Revision = (aiabNative and Fu.Role.aiabRevision) or 0,
 		at = GameTime(),
 	}
 	return true
@@ -1014,7 +1016,7 @@ local function StartChatOrder(chat, tickBot)
 		return
 	end
 	-- A chat command is FORCE NEAR; with "all" (`!push top all`) FORCE ALL (maintainer, 2026-11-23).
-	Orders.Start(chat.kind, "chat", human, loc, found, tickBot, chat.all and "force-all" or "force-near", 1)
+	Orders.Start(chat.kind, "chat", human, loc, found, tickBot, chat.all and "force-all" or "force-near", 1, nil, chat.b1Revision)
 end
 
 local function StartPingOrder(human, ping, tickBot)
@@ -1180,7 +1182,11 @@ local function KeepOrder()
 					end
 				end
 			end
-			if join then
+			if join and aiabNative and GetTeam()==TEAM_RADIANT
+				and require(GetScriptDirectory().."/aiab_calls").superseded(Fu.Role,entry.unit:GetPlayerID(),order.b1Revision) then
+				LeaveOrder(order,entry,"b1-call")
+				if state.order ~= order then return end
+			elseif join then
 				entry.state, entry.logged, entry.after = "obey", false, entry.why or "in-fight"
 				if aiabNative and GetTeam()==TEAM_RADIANT then
 					require(GetScriptDirectory().."/aiab_calls").accept(Fu.Role,order,entry)
