@@ -943,38 +943,6 @@ local function ChaseUnderGate(brewed, gateWhy)
 		)
 	end
 end
-function X.FinishSkills(brewing, brewed, brewRetreating)
-	acidSprayDesire, acidSprayLocation, acidSprayWhy, acidSprayCount = X.ConsiderAcidSpray()
-	if acidSprayDesire > 0 and not HoldsCastWhileBrewing("acid_spray", brewing, brewed) then
-		-- [SHy-ALCHEMIST] acid-spray why= count=: every cast with its rule (#34: games 063-065 could not show how
-		-- often it went out). The order repeats until it is carried out, so at most once per 2s (cooldown 21s).
-		if DotaTime() >= (bot._alchAcidLogAt or -999) then
-			bot._alchAcidLogAt = DotaTime() + 2
-			pcall(
-				print,
-				string.format(
-					"[SHy-ALCHEMIST] t=%.0f acid-spray why=%s count=%d mp=%.2f",
-					DotaTime(),
-					tostring(acidSprayWhy),
-					acidSprayCount or 0,
-					Fu.GetMP(bot)
-				)
-			)
-		end
-		Fu.SetQueuePtToINT(bot, false)
-		bot:Action_UseAbilityOnLocation(acidSprayAbility, acidSprayLocation)
-		return
-	end
-	berserkPotionDesire, berserkPotionTarget = X.ConsiderBerserkPotion()
-	if berserkPotionDesire > 0 and not HoldsCastWhileBrewing("berserk_potion", brewing, brewed) then
-		bot:Action_UseAbilityOnEntity(berserkPotionAbility, berserkPotionTarget)
-		return
-	end
-	-- Not hidden and castable is the pair the throw itself has always been gated on.
-	if brewing and not brewRetreating and unstableConcoctionThrowAbility:IsFullyCastable() then
-		X.ConcoctionKeepRange(brewed)
-	end
-end
 function X.SkillsComplement()
 	local brewing, brewed = X.TrackConcoctionBrew()
 	X.TrackEnemyTeleports()
@@ -1093,6 +1061,39 @@ function X.SkillsComplement()
 		return
 	end
 	X.FinishSkills(brewing, brewed, brewRetreating)
+end
+
+function X.FinishSkills(brewing, brewed, brewRetreating)
+	acidSprayDesire, acidSprayLocation, acidSprayWhy, acidSprayCount = X.ConsiderAcidSpray()
+	if acidSprayDesire > 0 and not HoldsCastWhileBrewing("acid_spray", brewing, brewed) then
+		-- [SHy-ALCHEMIST] acid-spray why= count=: every cast with its rule (#34: games 063-065 could not show how
+		-- often it went out). The order repeats until it is carried out, so at most once per 2s (cooldown 21s).
+		if DotaTime() >= (bot._alchAcidLogAt or -999) then
+			bot._alchAcidLogAt = DotaTime() + 2
+			pcall(
+				print,
+				string.format(
+					"[SHy-ALCHEMIST] t=%.0f acid-spray why=%s count=%d mp=%.2f",
+					DotaTime(),
+					tostring(acidSprayWhy),
+					acidSprayCount or 0,
+					Fu.GetMP(bot)
+				)
+			)
+		end
+		Fu.SetQueuePtToINT(bot, false)
+		bot:Action_UseAbilityOnLocation(acidSprayAbility, acidSprayLocation)
+		return
+	end
+	berserkPotionDesire, berserkPotionTarget = X.ConsiderBerserkPotion()
+	if berserkPotionDesire > 0 and not HoldsCastWhileBrewing("berserk_potion", brewing, brewed) then
+		bot:Action_UseAbilityOnEntity(berserkPotionAbility, berserkPotionTarget)
+		return
+	end
+	-- Not hidden and castable is the pair the throw itself has always been gated on.
+	if brewing and not brewRetreating and unstableConcoctionThrowAbility:IsFullyCastable() then
+		X.ConcoctionKeepRange(brewed)
+	end
 end
 function X.ConsiderAcidSpray()
 	if not acidSprayAbility:IsFullyCastable() then

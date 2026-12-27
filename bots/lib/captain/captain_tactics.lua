@@ -2,7 +2,7 @@
 local root=GetScriptDirectory()
 local function name(u) return (u:GetUnitName():gsub("^npc_dota_hero_","")) end
 return function(calls)
-    local objectives=require(root.."/lib/systems/captain_objectives")(calls)
+    local objectives=require(root.."/lib/captain/captain_objectives")(calls)
     local T={update=objectives.update,smokeParty=objectives.smokeParty}
     function T.moving(role,u)
         local p=calls.active(role,u)

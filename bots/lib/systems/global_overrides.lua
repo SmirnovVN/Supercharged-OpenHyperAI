@@ -219,7 +219,7 @@ end
 function ShouldSkipBotThink(bot)
 	return bot:IsInvulnerable() or not bot:IsHero() or not bot:IsAlive() or bot:IsIllusion()
 end
-HandleIdleBotState = require(GetScriptDirectory() .. "/lib/systems/idle_recovery")
+HandleIdleBotState = require(GetScriptDirectory() .. "/lib/captain/idle_recovery")
 if BOT_MODE_WATCHER == nil then
 	BOT_MODE_WATCHER = 28
 end
@@ -1147,7 +1147,7 @@ function CDOTA_Bot_Script:GetAttackRange()
 	return originalGetAttackRange(self)
 end
 do
-	local swap = require(GetScriptDirectory() .. "/lib/systems/inventory_swap")(CDOTA_Bot_Script.ActionImmediate_SwapItems, print)
+	local swap = require(GetScriptDirectory() .. "/lib/captain/inventory_swap")(CDOTA_Bot_Script.ActionImmediate_SwapItems, print)
 	CDOTA_Bot_Script.ActionImmediate_SwapItems = swap.request
 	VerifyLastSwap = swap.verify
 end
