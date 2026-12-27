@@ -24,7 +24,7 @@ return function(s,call,tactics)
         for _,m in ipairs(modes) do
             o.next,o.target=nil,o:Live(m.target)
             local d=call(m.name..".desire",m.GetDesire)
-            if s.fu.Role.aiabCall then d=tactics.desire(s.fu.Role,h,m.name,d,o) end
+            if tactics.desire then d=tactics.desire(s.fu.Role,h,m.name,d,o) end
             if type(d)=="number" and (d>desire or d==desire and d>0 and current==m) then
                 best,desire,order,target=m,d,o.next,o.target
             end

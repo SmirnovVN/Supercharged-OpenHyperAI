@@ -18,7 +18,7 @@ return function(s,queue,shop,tactics)
     print("[B1] AI modes="..controller.count.."/"..#s.factories.modes.." items="..tostring(usage.items~=nil))
     local function directCall()
         local role=s.fu.Role
-        return role and role.aiabCall and tactics.moving(role,h)
+        return role and tactics.moving(role,h)
     end
     -- SOHAI watches the attack animation each frame, independently of mode scoring.
     if timing then

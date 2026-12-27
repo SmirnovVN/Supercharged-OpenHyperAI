@@ -9478,7 +9478,7 @@ end
 -- an ally within 1200 is still smoked. Log: [SHy-ITEM] smoke-skip why=recent|smoked.
 local SMOKE_TEAM_GAP = 60
 Usage.ConsiderItemDesire["item_smoke_of_deceit"] = function(item)
-	if Fu.Role.aiabCall and Fu.Role.aiabCall[bot:GetPlayerID()] then return 0 end
+	if captainTasks and captainTasks().active(Fu.Role,bot) then return 0 end
 	local why = nil
 	local lastSmoke = TeamMemory.Get(GetTeam(), "smokeAt")
 	if lastSmoke ~= nil and DotaTime() - lastSmoke < SMOKE_TEAM_GAP then

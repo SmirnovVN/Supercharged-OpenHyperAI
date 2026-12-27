@@ -126,7 +126,7 @@ return function(calls)
     -- Preserve Valve's native attack/retreat Think when SOHAI defines no callback.
     -- A stance changes priorities. Existing safety checks still choose viable farm.
     function T.desire(role,u,mode,d,context)
-        local p=calls.active(role,u)
+        local p,carry,safe=calls.active(role,u)
         if not p or type(d)~="number" then return d end
         if p.building and not T.moving(role,u) then return d end
         if p.point or p.kind=="back" or p.kind=="group" or p.goal or p.building then
@@ -142,7 +142,6 @@ return function(calls)
             if mode==requested then return math.max(d,0.97) end
             return mode=="retreat" and d or math.min(d,0.9)
         end
-        local carry=p.farm and p.farm[u:GetPlayerID()]
         if carry and (mode=="farm" or mode=="laning") then
             if d>0.1 and (mode=="farm" or context.isInLanePhase)
                 and u:GetHealth()>=0.5*u:GetMaxHealth() and not u:WasRecentlyDamagedByAnyHero(2) then
@@ -155,7 +154,7 @@ return function(calls)
             end
             return d
         end
-        if not carry and not (p.safe and p.safe[u:GetPlayerID()]) then return d end
+        if not carry and not safe then return d end
         -- Do not pull back defenders or suppress a response once attacked.
         if mode=="attack" or mode=="team_roam" or mode=="assemble" or mode=="retreat"
             or mode:match("^push_tower_") then

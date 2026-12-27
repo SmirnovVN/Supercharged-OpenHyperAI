@@ -746,7 +746,7 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked,
 	end
 	local order = {
 		id = state.nextId,
-		b1Revision = revision or (orderBridge and Fu.Role.aiabRevision) or 0,
+		b1Revision = revision or (orderBridge and orderBridge.revision(Fu.Role)) or 0,
 		kind = kind,
 		via = via,
 		tier = tier,
@@ -889,7 +889,7 @@ function Orders.OnChat(chatEvent)
 		all = command.all,
 		cmd = command.cmd,
 		senderId = senderId,
-		b1Revision = (orderBridge and Fu.Role.aiabRevision) or 0,
+		b1Revision = (orderBridge and orderBridge.revision(Fu.Role)) or 0,
 		at = GameTime(),
 	}
 	return true
@@ -1177,7 +1177,7 @@ function Orders.Tick(bot)
 	-- (3 clicks within 0.4s) read every TICK_SECONDS would count as 2. It only does work when a new ping arrives.
 	local human, ping = Orders.NewestHumanPing()
 	-- Only the native listener consumes a B1 destination ping.
-	if captain and ping and (Fu.Role.aiabPoint or Fu.Role.aiabPingAt == ping.time) then ping = nil end
+	if captain and ping and captainTasks and captainTasks().reservedPing(Fu.Role,ping.time) then ping = nil end
 	if
 		human ~= nil
 		and ping ~= nil
@@ -1191,8 +1191,7 @@ function Orders.Tick(bot)
 			tostring(ping.normal_ping), now - ping.time)
 		-- A ping first observed after a newer call must not undo it.
 		if state.b1Since and ping.time<=state.b1Since then return end
-		if orderBridge and Fu.Role.aiabPoint
-			and orderBridge.point(Fu.Role,human,ping) then
+		if orderBridge and orderBridge.point(Fu.Role,human,ping) then
 			return
 		end
 		-- A ping in our own fountain area is never an order (maintainer 2026-11-23: five pings there are the

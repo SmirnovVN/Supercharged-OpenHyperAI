@@ -71,7 +71,7 @@ end
 
 function CaptainOrders.blocked(calls, role, chatEvent, command, state, TraceOrderInput)
 	local senderId = chatEvent.player_id
-	if role.aiabCall or role.aiabPoint then
+	if calls.hasOrders(role) then
 		if not chatEvent.team_only or not calls.captain(senderId) then return true end
 		if command.kind=="stop" then
 			calls.clear(role,"stop")
