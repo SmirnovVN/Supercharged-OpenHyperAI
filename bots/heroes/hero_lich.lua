@@ -145,9 +145,15 @@ function X.SkillsComplement()
 	-- Scepter: other spells can be cast while channeling Sinister Gaze (Valve data). The busy check
 	-- below stops everything during a channel, so the weave runs first.
 	if X.ConsiderGazeWeave() then
+		if captain then captain.frostBlastDeferred = "gaze-weave" end
 		return
 	end
-	if Fu.CanNotUseAbility(bot) or bot:IsInvisible() then
+	if Fu.CanNotUseAbility(bot) then
+		if captain then captain.frostBlastDeferred = "sohai-ability-state" end
+		return
+	end
+	if bot:IsInvisible() then
+		if captain then captain.frostBlastDeferred = "invisible" end
 		return
 	end
 	local context = AbilityContext.Build(bot)
@@ -186,6 +192,7 @@ function X.SkillsComplement()
 		bot:ActionQueue_UseAbilityOnEntity(chainFrostAbility, chainFrostTarget)
 		return
 	end
+	if captain then captain.frostBlastEvaluated = true end
 	frostBlastDesire, frostBlastTarget = X.ConsiderQ()
 	if frostBlastDesire > 0 then
 		Fu.SetQueuePtToINT(bot, true)
@@ -227,6 +234,7 @@ local function CreepManaOk()
 end
 function X.ConsiderQ()
 	if not frostBlastAbility:IsFullyCastable() then
+		if captain then pcall(captain.TraceFrostBlastSkip, captain, "not-castable", frostBlastAbility, botTarget) end
 		return 0
 	end
 	local abilityLevel = frostBlastAbility:GetLevel()
@@ -344,16 +352,20 @@ function X.ConsiderQ()
 			end
 		end
 	end
+	local attackSkip = "no-attack-rule"
 	if Fu.IsGoingOnSomeone(bot) then
-		if
-			Fu.IsValidHero(botTarget)
-			and Fu.IsInRange(bot, botTarget, castRange + 30)
-			and Fu.CanCastOnNonMagicImmune(botTarget)
-			and Fu.CanCastOnTargetAdvanced(botTarget)
-		then
-			if abilityLevel >= 2 or mpRatio > 0.68 or Fu.GetHP(botTarget) < 0.48 or hpRatio < 0.28 then
-				return BOT_ACTION_DESIRE_HIGH, botTarget, "Q-攻击:" .. Fu.Chat.GetNormName(botTarget)
-			end
+		if not Fu.IsValidHero(botTarget) then
+			attackSkip = "no-valid-target"
+		elseif not Fu.IsInRange(bot, botTarget, castRange + 30) then
+			attackSkip = "out-of-range"
+		elseif not Fu.CanCastOnNonMagicImmune(botTarget) then
+			attackSkip = "invalid-magic-target"
+		elseif not Fu.CanCastOnTargetAdvanced(botTarget) then
+			attackSkip = "target-protected"
+		elseif abilityLevel >= 2 or mpRatio > 0.68 or Fu.GetHP(botTarget) < 0.48 or hpRatio < 0.28 then
+			return BOT_ACTION_DESIRE_HIGH, botTarget, "Q-攻击:" .. Fu.Chat.GetNormName(botTarget)
+		else
+			attackSkip = "mana-conservation"
 		end
 	end
 	if Fu.IsRetreating(bot) then
@@ -490,6 +502,7 @@ function X.ConsiderQ()
 			end
 		end
 	end
+	if captain then pcall(captain.TraceFrostBlastSkip, captain, attackSkip, frostBlastAbility, botTarget) end
 	return BOT_ACTION_DESIRE_NONE
 end
 function X.ConsiderW()

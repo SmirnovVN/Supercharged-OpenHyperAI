@@ -23,10 +23,10 @@ local team = GetTeam()
 local Fu = require(GetScriptDirectory() .. "/lib/func_utils")
 local LastHitOverlay = require(GetScriptDirectory() .. "/lib/systems/last_hit_overlay")
 -- Logs switched off once their feature works (the TP diag lines, game 029).
-local function NoLog() end
+local function NoLog(...) if captain then print(...) end end
 local Utils = require(GetScriptDirectory() .. "/lib/systems/utils")
 local AboutRules = require(GetScriptDirectory() .. "/lib/systems/about_rules")
-local BotBuild = dofile(GetScriptDirectory() .. "/heroes/" .. string.gsub(botName, "npc_dota_", ""))
+local BotBuild = captain and captain.build or dofile(GetScriptDirectory() .. "/heroes/" .. string.gsub(botName, "npc_dota_", ""))
 local Localization = require(GetScriptDirectory() .. "/lib/systems/localization")
 local CurseLog = require(GetScriptDirectory() .. "/lib/systems/curse_log")
 local CustomLoader = require(GetScriptDirectory() .. "/lib/systems/custom_loader")
@@ -127,7 +127,7 @@ if BotBuild == nil then
 	return
 end
 local useDefaultItem = BotBuild["bDefaultItem"]
-local abilityLevelUpList = BotBuild["sSkillList"]
+local abilityLevelUpList = {unpack(BotBuild["sSkillList"] or {})}
 local radiantFountain = Vector(-6619, -6336, 384)
 local direFountain = Vector(6928, 6372, 392)
 local pendingArdmReload = false
@@ -195,7 +195,7 @@ local function CheckArdmHeroSwap()
 		if loaded and build ~= nil and build["sSkillList"] ~= nil and #build["sSkillList"] > 0 then
 			BotBuild = build
 			useDefaultItem = BotBuild["bDefaultItem"]
-			abilityLevelUpList = BotBuild["sSkillList"]
+			abilityLevelUpList = {unpack(BotBuild["sSkillList"] or {})}
 			log(
 				"[ARDM] Loaded bots/heroes for %s with %s skill entries, first: %s",
 				botName,
@@ -235,7 +235,13 @@ local function PlayPosLine(position)
 		.. PosRules.Name(position, Localization.Get("pos_names"))
 		.. ")"
 end
-local function LevelUpAbilities()
+function Usage.ReconcileSkills()
+	abilityLevelUpList = Fu.Skill.GetRemainingSkillList(BotBuild.sSkillList or {}, function(name)
+		local a = bot:GetAbilityByName(name)
+		return a and a:GetLevel() or 0
+	end)
+end
+function Usage.PrepareNativeLevelUp()
 	if GetGameState() ~= GAME_STATE_PRE_GAME and GetGameState() ~= GAME_STATE_GAME_IN_PROGRESS then
 		return
 	end
@@ -339,6 +345,15 @@ local function LevelUpAbilities()
 	else
 		bot.stuckTime = nil
 		bot.stuckLoc = nil
+	end
+	return true
+end
+local function LevelUpAbilities()
+	if captain then
+		-- The server acknowledges level orders asynchronously.
+		Usage.ReconcileSkills()
+	elseif not Usage.PrepareNativeLevelUp() then
+		return
 	end
 	local level = bot:GetLevel()
 	-- What the script finds on its first look after a level-up, levels 14 to 26 (#45): points= is the unspent
@@ -963,6 +978,7 @@ function Usage.SetTalkMessage()
 			Talk.chatCallbackInstalled = true
 			Fu.Role.chatListenerId = playerId
 			InstallChatCallback(function(chatEvent)
+				if aiabHook and aiabHook('chat', chatEvent, bot, Fu.Role) then return end
 				Usage.SetReplyHumanTime(chatEvent)
 			end)
 			print(
@@ -1570,8 +1586,10 @@ local function ConsiderBuyback()
 	if Fu.IsMeepoClone(bot) then
 		return
 	end
-	Usage.SetTalkMessage()
-	Usage.AnswerAboutRequest()
+	if not captain then
+		Usage.SetTalkMessage()
+		Usage.AnswerAboutRequest()
+	end
 	if bot:GetLevel() <= 15 or bot:HasModifier("modifier_arc_warden_tempest_double") or not Fu.Role.ShouldBuyBack() then
 		return
 	end
@@ -1808,7 +1826,7 @@ function Usage.GetBotCourier(hero)
 	local playerId = hero:GetPlayerID()
 	for playerIndex = 0, 4 do
 		local courier = GetCourier(playerIndex)
-		if courier:GetPlayerID() == playerId then
+		if courier and not courier:IsNull() and courier:GetPlayerID() == playerId then
 			return courier
 		end
 	end
@@ -9460,6 +9478,7 @@ end
 -- an ally within 1200 is still smoked. Log: [SHy-ITEM] smoke-skip why=recent|smoked.
 local SMOKE_TEAM_GAP = 60
 Usage.ConsiderItemDesire["item_smoke_of_deceit"] = function(item)
+	if Fu.Role.aiabCall and Fu.Role.aiabCall[bot:GetPlayerID()] then return 0 end
 	local why = nil
 	local lastSmoke = TeamMemory.Get(GetTeam(), "smokeAt")
 	if lastSmoke ~= nil and DotaTime() - lastSmoke < SMOKE_TEAM_GAP then
@@ -14439,6 +14458,10 @@ function CourierUsageThink()
 	end
 end
 function AbilityLevelUpThink()
+	if bot.aiabReconcileSkills then
+		Usage.ReconcileSkills()
+		bot.aiabReconcileSkills, bot.ohaSkillWait = nil, nil
+	end
 	if CheckArdmHeroSwap() then
 		return
 	end
@@ -14734,5 +14757,11 @@ do
 	Perf.WrapDetailIn(Dispel, "ShouldMantaDodge", "Dispel.Manta")
 	Perf.WrapDetailIn(Dispel, "ShouldUseSelfDispelItem", "Dispel.Self")
 	Perf.WrapDetailIn(Dispel, "ShouldUseAllyDispelItem", "Dispel.Ally")
+end
+if captain then
+	return {items=ConsiderItems, train=LevelUpAbilities, courier=ManageCourier, buyback=ConsiderBuyback,
+	    lane=Usage.GetLaneByPosition, laneTP=Usage.GetLaningTPLocation,
+	    dust=Usage.UseDustNow, glyph=Usage.LeaveGlyphedTower, tower=Usage.DeflectTowerAggro,
+	    kite=SpecialUnits.TryKiteInAttack, overlay=LastHitOverlay.Think, lock=Usage.RunePickupLock}
 end
 return Usage

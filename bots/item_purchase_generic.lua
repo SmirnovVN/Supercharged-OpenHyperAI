@@ -1,9 +1,9 @@
 -- Buys and sells items from the hero build.
 local bot = GetBot()
-local botName = bot:GetUnitName()
+local botName = bot and bot:GetUnitName()
 if
 	bot == nil
-	or bot:IsInvulnerable()
+	or (not captain and bot:IsInvulnerable())
 	or not bot:IsHero()
 	or not bot:IsAlive()
 	or not string.find(botName, "hero")
@@ -66,7 +66,7 @@ function ItemPurchase.BuybackLeft(bot)
 	end
 	return left
 end
-if bot:IsInvulnerable() or not bot:IsHero() or bot:IsIllusion() then
+if (not captain and bot:IsInvulnerable()) or not bot:IsHero() or bot:IsIllusion() then
 	return
 end
 local heroModule = require(GetScriptDirectory() .. "/heroes/" .. string.gsub(botName, "npc_dota_", ""))
@@ -1173,7 +1173,16 @@ local function FailureDropsItem(result, stock)
 	end
 	return stock < 1 and result ~= 63
 end
-local function BuyBasicItem()
+-- Only the captain waits for the server receipt. Native one-off orders
+-- pass their own payment callback and must not retry on the same tick.
+function ItemPurchase.BuyPart(unit, track)
+	if captain then
+		return captain:Purchase(bot.currBuyingBasicItem, unit ~= bot, FinishBasicItem)
+	end
+	if track and aiabPlan then return aiabPlan.native(bot, unit) end
+	return unit:ActionImmediate_PurchaseItem(bot.currBuyingBasicItem)
+end
+local function BuyBasicItem(once)
 	if bot.lastItemToBuy ~= bot.currBuyingBasicItem then
 		bot.lastItemToBuy = bot.currBuyingBasicItem
 		bot:SetNextItemPurchaseValue(GetItemCost(bot.currBuyingBasicItem))
@@ -1191,7 +1200,7 @@ local function BuyBasicItem()
 		return
 	end
 	bot.currBuyingBasicItem = nextItem
-	if HoldRecipe() then
+	if not once and HoldRecipe() then
 		return
 	end
 	if IsRepeatedPurchase(bot.currBuyingBasicItem) then
@@ -1301,7 +1310,7 @@ local function BuyBasicItem()
 			math.floor(requiredGold)
 		)
 	end
-	if not bot.hasBuyShard and DotaTime() > 12 * 60 then
+	if not once and not bot.hasBuyShard and DotaTime() > 12 * 60 then
 		local shardTimeLeft = 15 * 60 - DotaTime()
 		if shardTimeLeft < 0 then
 			requiredGold = requiredGold + 1400
@@ -1309,7 +1318,7 @@ local function BuyBasicItem()
 			requiredGold = requiredGold + 1400 * (1 - shardTimeLeft / 300)
 		end
 	end
-	if bot.currBuyingBasicItem == "item_aghanims_shard" then
+	if not once and bot.currBuyingBasicItem == "item_aghanims_shard" then
 		bot.hasBuyShard = false
 		FinishBasicItem()
 		return
@@ -1326,7 +1335,9 @@ local function BuyBasicItem()
 			courier = bot.theCourier
 		end
 		if bot.SecretShop and courier ~= nil and courier:DistanceFromSecretShop() == 0 then
-			local courierResult = courier:ActionImmediate_PurchaseItem(bot.currBuyingBasicItem)
+			if once then return once(courier) end
+			local courierResult = ItemPurchase.BuyPart(courier, true)
+			if captain and captain.pending then return end
 			if courierResult == PURCHASE_ITEM_SUCCESS then
 				BuyLog(
 					"bought %s for=%s gold=%d left=%d courier=secret",
@@ -1348,7 +1359,9 @@ local function BuyBasicItem()
 			bot.SecretShop = true
 		else
 			if Utils.CountBackpackEmptySpace(bot) > 0 or bot:DistanceFromSecretShop() > 700 then
-				local result = bot:ActionImmediate_PurchaseItem(bot.currBuyingBasicItem)
+				if once then return once(bot) end
+				local result = ItemPurchase.BuyPart(bot, true)
+				if captain and captain.pending then return end
 				if result == PURCHASE_ITEM_SUCCESS then
 					BuyLog(
 						"bought %s for=%s gold=%d left=%d",
@@ -1375,7 +1388,8 @@ local function BuyBasicItem()
 						FinishBasicItem()
 						bot.SecretShop = false
 					else
-						local retryResult = bot:ActionImmediate_PurchaseItem(bot.currBuyingBasicItem)
+						local retryResult = ItemPurchase.BuyPart(bot)
+						if captain and captain.pending then return end
 						log("%s 未能购买物品 %s : %s", botName, bot.currBuyingBasicItem, retryResult)
 					end
 				end
@@ -1438,7 +1452,8 @@ local function BuyBasicItemTurbo()
 		then
 			return
 		end
-		local result = bot:ActionImmediate_PurchaseItem(bot.currBuyingBasicItem)
+		local result = ItemPurchase.BuyPart(bot)
+		if captain and captain.pending then return end
 		if result == PURCHASE_ITEM_SUCCESS then
 			BuyLog(
 				"bought %s for=%s gold=%d left=%d",
@@ -1462,7 +1477,8 @@ local function BuyBasicItemTurbo()
 				)
 				FinishBasicItem()
 			else
-				local retryResult = bot:ActionImmediate_PurchaseItem(bot.currBuyingBasicItem)
+				local retryResult = ItemPurchase.BuyPart(bot)
+				if captain and captain.pending then return end
 				log("%s 未能购买物品 %s : %s", botName, bot.currBuyingBasicItem, retryResult)
 			end
 		end
@@ -1594,7 +1610,7 @@ function ItemPurchaseThink()
 		bot.rebuildCount = 0
 		bot.countInvCheck = 0
 	end
-	if bot.needPurchaseRebuild then
+	if bot.needPurchaseRebuild and not bot.aiabBuild then
 		bot.needPurchaseRebuild = nil
 		local position = Fu.GetPosition(bot)
 		local heroFile = string.gsub(botName, "npc_dota_", "")
@@ -1727,9 +1743,11 @@ function ItemPurchaseThink()
 	courierValue = bot:GetCourierValue()
 	stashValue = bot:GetStashValue()
 	fountainDistance = bot:DistanceFromFountain()
-	QueueRightclickCounters()
+	local ordered = aiabPlan and Fu.Role.aiabBuys and aiabPlan.tick(bot, Fu.Role, Item, BuyBasicItem, ResetBuyState, Fu.GetPosition)
+	if aiabPlan and bot.aiabBuild and aiabPlan.clean(bot,Fu.Role,Item) then return end
+	if not ordered then QueueRightclickCounters() end
 	PromoteBackpackCounters()
-	PreferBloodGrenadeOverBranch()
+	if not bot.aiabBuild then PreferBloodGrenadeOverBranch() end
 	if Item.TryPickupRoshanDrop(bot) then
 		return
 	end
@@ -1787,6 +1805,7 @@ function ItemPurchaseThink()
 			end
 		end
 	end
+	if not ordered or aiabPlan.restock(bot,Fu.Role) then
 	if Role["supportExist"] == nil then
 		Role.UpdateSupportStatus(bot)
 	end
@@ -2098,6 +2117,7 @@ function ItemPurchaseThink()
 			end
 		end
 	end
+	end
 	if now > 180 and now < 1800 and bot.switchTime < now - 5.6 then
 		local raindropSlot = bot:FindItemSlot("item_infused_raindrop")
 		local raindropCharges = Item.GetItemCharges(bot, "item_infused_raindrop")
@@ -2146,6 +2166,7 @@ function ItemPurchaseThink()
 			end
 		end
 	end
+	if not bot.aiabBuild then
 	-- Witch Doctor: when packed, consume Gris-Gris (right-click Consume == Action_UseAbility; not SellItem).
 	-- Skip early game — starting consumables fill the bag; keep Gris-Gris until ~15m (turbo ~9m).
 	local grisMinTime = (GetGameMode() == GAMEMODE_TURBO or GetGameMode() == 23) and (9 * 60) or (15 * 60)
@@ -2289,6 +2310,7 @@ function ItemPurchaseThink()
 	pcall(SellMarkedItems)
 	if Item.HasItem(bot, "item_mask_of_madness") and Item.HasItem(bot, "item_satanic") then
 		bot:ActionImmediate_SellItem(bot:GetItemInSlot(bot:FindItemSlot("item_mask_of_madness")))
+	end
 	end
 	-- Healing Lotus (item_famango*) cannot be sold — stack / use / drop to free a slot.
 	-- Prefer supports holding them: healthy cores hand off to a nearby support with space.
@@ -2628,6 +2650,7 @@ function ItemPurchaseThink()
 			end
 		end
 	end
+	if ordered or (captain and captain.pending) then return end
 	if #bot.purchaseListInReverseOrder == 0 then
 		ResetBuyState()
 		bot:SetNextItemPurchaseValue(0)
@@ -2702,7 +2725,13 @@ function ItemPurchaseThink()
 			NextBasicItem()
 			return
 		end
-		local basicItems = Item.GetBasicItems({ bot.currBuyingItemInPurchaseList })
+		local basicItems
+		if aiabPlan then
+			basicItems = aiabPlan.nativeParts(bot, Item)
+		else
+			basicItems = Item.GetBasicItems({ bot.currBuyingItemInPurchaseList })
+		end
+		if not basicItems then ResetBuyState() return end
 		for i = 1, math.ceil(#basicItems / 2) do
 			bot.currBuyingBasicItemList[i] = basicItems[#basicItems - i + 1]
 			bot.currBuyingBasicItemList[#basicItems - i + 1] = basicItems[i]
@@ -3036,6 +3065,7 @@ local function OHA_Guard(name, fn)
 		end
 	end
 end
+if captain then return ItemPurchaseThink end
 ItemPurchaseThink = OHA_Guard("ItemPurchaseThink", ItemPurchaseThink)
 ItemPurchase.ItemPurchaseThink = ItemPurchaseThink
 -- [SHy-PERF] timing (#52): bots/lib/systems/perf.lua

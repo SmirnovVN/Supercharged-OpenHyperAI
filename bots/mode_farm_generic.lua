@@ -604,6 +604,7 @@ local function NoAltKeepCreep()
 	end
 	return weakest
 end
+local emptyWave
 local function EndNoAltKeep(why)
 	local keep = noAltKeep
 	if keep == nil then
@@ -645,6 +646,9 @@ local function StartNoAltKeep()
 		return nil
 	end
 	local walk = GetUnitToLocationDistance(bot, to) / math.max(bot:GetCurrentMovementSpeed(), 100)
+	if emptyWave and emptyWave.key==best.key and DotaTime()<emptyWave.retry
+		and #(bot:GetNearbyLaneCreeps(1600,true) or {})==0
+		and bot:GetLastHits()==emptyWave.lh and Fu.GetDistance(to,emptyWave.to)<700 then return nil end
 	noAltKeep = {
 		key = best.key,
 		lane = best.lane,
@@ -679,6 +683,22 @@ local function TickNoAltKeep(camps)
 	end
 	local now = DotaTime()
 	local front = GetLaneFrontLocation(GetTeam(), keep.lane, 0)
+	if NoAltKeepCreep() or bot:GetLastHits()>keep.lastHits then
+		emptyWave=nil
+	elseif GetUnitToLocationDistance(bot,keep.to)<450 then
+		if not emptyWave or emptyWave.key~=keep.key or Fu.GetDistance(emptyWave.to,keep.to)>700
+			or emptyWave.lh~=keep.lastHits or now>=emptyWave.retry then
+			emptyWave={key=keep.key,to=keep.to,lh=keep.lastHits,since=now,retry=now+20}
+		end
+		local wait=now-emptyWave.since
+		-- Estimate the incoming wave from the lane front, without looking up hidden units.
+		local wave=GetLaneFrontLocation(GetOpposingTeam(),keep.lane,0)
+		local eta=wave and Fu.GetDistance(wave,keep.to)/325 or math.huge
+		if wait>=8 or wait>=4 and (eta>4 or Fu.Site.GetClosestNeutralSpwan(bot,camps or {})~=nil) then
+			EndNoAltKeep("empty-wave")
+			return nil
+		end
+	end
 	local towerDist = DangerMap.OwnTower(front)
 	local frontOk = towerDist <= DangerRules.FALLBACK_TOWER_REACH
 		and Fu.GetDistance(front, Fu.GetTeamFountain()) < Fu.GetDistance(front, Fu.GetEnemyFountain())
@@ -1125,6 +1145,9 @@ function FarmMode.DefendPingYield(desire)
 	FarmMode.LogDefendPing("stay", why, lane, trigger, defendDesire, defendWhy, desire)
 	return false
 end
+function FarmMode.SplitFarm()
+	return Fu.Role.aiabCall and require(GetScriptDirectory().."/aiab_tactics").farming(Fu.Role,bot)
+end
 function GetDesire()
 	if ShouldSkipBotThink(GetBot()) then
 		return 0
@@ -1319,7 +1342,7 @@ function GetDesire()
 				and target:GetTeam() ~= bot:GetTeam()
 			local hit = ally:WasRecentlyDamagedByAnyHero(2.0)
 				and #(ally:GetNearbyHeroes(1200, true, BOT_MODE_NONE) or {}) >= 1
-			if hitting or hit then
+			if (hitting or hit) and not FarmMode.SplitFarm() then
 				bot._farmCommitUntil = nil
 				bot._farmCommitFloor = nil
 				return BOT_MODE_DESIRE_NONE
@@ -1586,7 +1609,7 @@ function GetDesireHelper()
 		end
 	end
 	local teamFightLocation = Fu.GetTeamFightLocation(bot)
-	if teamFightLocation ~= nil and GetUnitToLocationDistance(bot, teamFightLocation) < 2500 then
+	if teamFightLocation ~= nil and not FarmMode.SplitFarm() and GetUnitToLocationDistance(bot, teamFightLocation) < 2500 then
 		if bot:GetLevel() >= 18 or not Fu.IsCore(bot) then
 			bot._farmExitReason = "teamfight_nearby"
 			return BOT_MODE_DESIRE_NONE
@@ -1783,11 +1806,11 @@ function GetDesireHelper()
 			return BOT_MODE_DESIRE_VERYLOW
 		end
 	end
-	if pushingAllies >= 4 then
+	if pushingAllies >= 4 and not FarmMode.SplitFarm() then
 		bot._farmExitReason = "4_allies_pushing"
 		return BOT_MODE_DESIRE_VERYLOW
 	end
-	local isTimeToFarm = Fu.Site.IsTimeToFarm(bot)
+	local isTimeToFarm = FarmMode.SplitFarm() or Fu.Site.IsTimeToFarm(bot)
 	local isDefending = Fu.IsDefending(bot)
 	local armor = bot:GetArmor()
 	local canFarm = GetGameMode() ~= GAMEMODE_MO
@@ -2211,7 +2234,7 @@ function Think()
 		end
 	end
 	-- #333: not while the bot finishes its camp (FarmMode.FinishHolds).
-	if #pushingAllies >= 3 and not FarmMode.FinishHolds() then
+	if #pushingAllies >= 3 and not FarmMode.SplitFarm() and not FarmMode.FinishHolds() then
 		local pushCenter = Fu.GetCenterOfUnits(pushingAllies)
 		local offset = math.max(bot:GetAttackRange() / 2, 150)
 		local followLocation = Fu.AdjustLocationWithOffsetTowardsFountain(pushCenter, offset)

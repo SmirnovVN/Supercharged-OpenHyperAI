@@ -191,7 +191,7 @@ function ObjectiveTravel.Go(bot, loc, tag)
 		return false
 	end
 	local ok, seconds, how, extra, spot = pcall(ObjectiveTravel.Best, bot, loc)
-	if not ok or how == "walk" or extra == nil then
+	if not ok or (captain and tag == "laning" and how == "tp") or how == "walk" or extra == nil then
 		return false
 	end
 	local function Log()

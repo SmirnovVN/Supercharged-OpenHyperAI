@@ -489,8 +489,10 @@ function GetDesire()
 	return desire
 end
 function GetDesireRaw()
-	PickOneAnnouncer()
-	AnnounceMessages()
+	if not captain then
+		PickOneAnnouncer()
+		AnnounceMessages()
+	end
 	local botLevel = bot:GetLevel()
 	local gameTime = DotaTime()
 	-- The laning-phase flag (Fu.IsInLaningPhase) comes from the clock (to 10:00), set before any return, so an early
@@ -2002,7 +2004,9 @@ do
 			waitLocation = bot._towerExitZone.spot
 		end
 		if DotaTime() >= nextMoveTime then
-			bot:Action_MoveToLocation(waitLocation + RandomVector(100))
+			if not captain or not require(GetScriptDirectory() .. "/lib/systems/objective_travel").Go(bot, waitLocation, "laning") then
+				bot:Action_MoveToLocation(waitLocation + RandomVector(100))
+			end
 			nextMoveTime = DotaTime() + RandomFloat(0.3, 0.9)
 		end
 	end

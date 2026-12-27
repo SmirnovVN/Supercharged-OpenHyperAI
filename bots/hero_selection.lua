@@ -658,7 +658,14 @@ local function handlePosCommand(posCommand, commandText, senderId, teamPlayers)
 	end
 	local rolesBefore = PosRules.RolesText(roles)
 	local plan = PosRules.PlanSwap(roles, humans, cores, fromPos, posCommand.pos, senderSlot)
+	if Role.aiabReady then
+		print("[B1] Positions already locked")
+		return
+	end
 	if PosRules.Apply(roles, plan) then
+		Role.aiabChanged=Role.aiabChanged or {}
+		Role.aiabChanged[teamPlayers[plan.mover]]=true
+		if plan.holder then Role.aiabChanged[teamPlayers[plan.holder]]=true end
 		ApplyLanesFromRoles(ownTeamKey)
 		-- Role.GetPosition re-reads Role.RoleAssignment in pre-game once its cache is empty.
 		Role.HeroPositions = {}
@@ -790,7 +797,19 @@ local function chooseHeroForSlot(slot, playerId)
 	return heroName
 end
 local TeamOrder = require(GetScriptDirectory() .. "/lib/systems/team_order")
+local aiabAssigned
+local function assignCaptain()
+	if aiabNative and not aiabAssigned and GetTeam()==TEAM_RADIANT then
+		local ok,done=pcall(function()
+			local assign=require(GetScriptDirectory().."/aiab_position")
+			return assign(Role,PosRules,ApplyLanesFromRoles)
+		end)
+		if not ok then print("[B1] POSITION error "..tostring(done)) end
+		aiabAssigned=ok and done
+	end
+end
 local function pickNextBotHero()
+	assignCaptain()
 	local teamPlayers = GetTeamPlayers(GetTeam(), true)
 	-- Keep debug force-pick order stable (pos 1..N as listed); also a fully forced lineup or custom bot names, so the
 	-- name of each slot matches the position it plays (HeroSelection.KeepPickOrder).
@@ -828,7 +847,8 @@ local function pickNextBotHero()
 			and GameTime() >= (pickState.NextPickAt[slot] or math.huge)
 		then
 			local roleIdx = TeamOrder.RoleIndex(rolePlayers, playerId, slot)
-			local heroName = chooseHeroForSlot(roleIdx, playerId)
+			local pickIndex = aiabAssigned and not hasDebugForcedPicks and Role.RoleAssignment[ownTeamKey][roleIdx] or roleIdx
+			local heroName = chooseHeroForSlot(pickIndex, playerId)
 			SelectHero(playerId, heroName)
 			pickState.NextPickAt[slot] = math.huge
 			print(
@@ -929,6 +949,13 @@ local function handleChatCommand(text, senderId, teamOnly)
 		local posCommand = PosRules.Parse(command)
 		if posCommand ~= nil then
 			handlePosCommand(posCommand, command, senderId, teamPlayers)
+			if GetTeam()==TEAM_RADIANT and GetTeamForPlayer(senderId)==GetTeam() then
+				local roster={}
+				for i=1,5 do
+					roster[i]=ShortHeroName(teamPlayers[i]).."="..tostring(Role.RoleAssignment[ownTeamKey][i])
+				end
+				print("[B1] POS "..table.concat(roster," "))
+			end
 		elseif action == "!pick" and GetGameMode() ~= GAMEMODE_CM and GetGameMode() ~= GAMEMODE_REVERSE_CM then
 			log("Picking hero %s, is-for-ally: %s", argument, teamOnly)
 			local heroName = GetHumanChatHero(argument)
@@ -1056,6 +1083,24 @@ function GetHumanChatHero(heroQuery)
 	return ""
 end
 function SelectHeroChatCallback(senderId, text, teamOnly)
+	if aiabNative and GetGameState()==GAME_STATE_PRE_GAME and GetTeam()==TEAM_RADIANT and teamOnly
+		and senderId~=nil and not IsPlayerBot(senderId) and GetTeamForPlayer(senderId)==GetTeam() then
+		if text=="-ready" then
+			if not Role.aiabReady then
+				Role.aiabReady=true
+				Role.aiabShopUntil=DotaTime()+5
+				print("[B1] READY positions locked")
+			end
+			return
+		end
+		if Role.aiabReady and text:sub(1,1)=="-" and require(GetScriptDirectory().."/aiab_calls").parse(text) then
+			return require(GetScriptDirectory().."/aiab_tactics").chat({player_id=senderId,string=text,team_only=true},Role)
+		end
+		if text=="-off" or text=="-auto" or text:match("^%-auto [1-9]%d?%d?$") then
+			Role.aiabChat={string=text,player_id=senderId,team_only=true}
+			return
+		end
+	end
 	-- The other team's `!sp` confirmation in all chat before the horn (localization.lua FollowLanguageReply).
 	if
 		Localization.FollowLanguageReply(
@@ -1107,6 +1152,7 @@ function GetBotNames()
 end
 local chatCallbackInstalled = false
 function UpdateLaneAssignments()
+	if GetGameState()==GAME_STATE_PRE_GAME then assignCaptain() end
 	local teamKey = GetTeam() == TEAM_RADIANT and "TEAM_RADIANT" or "TEAM_DIRE"
 	if GetGameMode() == GAMEMODE_MO then
 		Role.RoleAssignment[teamKey] = { 2, 2, 2, 2, 2 }

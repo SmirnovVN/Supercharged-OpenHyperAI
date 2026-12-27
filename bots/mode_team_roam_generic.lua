@@ -2537,6 +2537,7 @@ function TrySwapInvItemForRefresherShard()
 	end
 end
 function TrySellOrDropItem()
+	if bot.aiabBuild then return end
 	if DotaTime() > 0 and DotaTime() - lastSellCheckTime > 3 then
 		lastSellCheckTime = DotaTime()
 		if bot:GetLevel() >= 6 and bot:GetNetWorth() >= 14000 and Utils.CountBackpackEmptySpace(bot) <= 1 then

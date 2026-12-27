@@ -480,6 +480,11 @@ function Item.GetComponentList(itemName)
 	return components
 end
 local sCompositeItems = {
+	-- Additional craftable items available through B1 purchase orders.
+	"item_bloodslinger",
+	"item_ristuls_devotion",
+	"item_skypiercer",
+	"item_starforge",
 	-- 7.42 items (game 204: [SHy-API] item ... parts= from GetItemComponents): Sabatons = Phase Boots + Armlet + recipe,
 	-- Caduceus = Force Staff + Phylactery + recipe.
 	"item_berserkers_sabatons",
@@ -1620,7 +1625,7 @@ function Item.GetItemWardSolt()
 	end
 	return -1
 end
--- Aegis: a nearby human, then a core, then anyone else.
+-- Aegis: positions 1 through 5, including the captain.
 -- Roshan's Banner: a nearby support, then anyone else.
 -- Cheese / Refresher Shard: a core with a free main slot, then a support with one, then anyone.
 -- Game 034, 63:38: Roshan died, Phoenix took the Aegis and the Cheese (into his backpack, full
@@ -1639,7 +1644,6 @@ function Item.RoshanClaimKind(name)
 	return nil
 end
 local function RoshanDropTier(hero, kind)
-	local human = hero.IsBot ~= nil and not hero:IsBot()
 	local pos = Role.GetPosition(hero) or 3
 	if kind == "consumable" then
 		if Item.GetEmptyNonBackpackInventoryAmount(hero) <= 0 then
@@ -1647,15 +1651,7 @@ local function RoshanDropTier(hero, kind)
 		end
 		return pos <= 3 and 1 or 2
 	end
-	if kind == "aegis" then
-		if human then
-			return 1
-		end
-		if pos <= 3 then
-			return 2
-		end
-		return 3
-	end
+	if kind == "aegis" then return pos end
 	if pos >= 4 then
 		return 1
 	end
@@ -1675,7 +1671,7 @@ function Item.ShouldClaimRoshanDrop(bot, loc, itemName)
 	if kind == nil or loc == nil or not RoshanDropCandidate(bot, itemName) then
 		return false
 	end
-	local tiers = (kind == "aegis" or kind == "consumable") and { 1, 2, 3 } or { 1, 2 }
+	local tiers = kind == "aegis" and { 1, 2, 3, 4, 5 } or kind == "consumable" and { 1, 2, 3 } or { 1, 2 }
 	local function closest(tier, maxDist)
 		local best, bestDist, bestId = nil, maxDist, math.huge
 		local players = GetTeamPlayers(GetTeam())

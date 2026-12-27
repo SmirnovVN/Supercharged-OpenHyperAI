@@ -117,6 +117,55 @@ local function Log(fmt, ...)
 	pcall(print, string.format("[SHy-PING] t=%.0f " .. fmt, DotaTime(), ...))
 end
 
+local function TraceOrderInput(fmt, ...)
+	if aiabNative and GetTeam() == TEAM_RADIANT then
+		print(string.format("[SHy-PING] t=%.2f " .. fmt, DotaTime(), ...))
+	end
+end
+
+local attackSamples = {}
+local function TraceOrderAttack(bot, now)
+	if GetTeam() ~= TEAM_RADIANT or not bot.GetLastAttackTime or not bot.GetAttackTarget
+		or bot:IsIllusion() then
+		return
+	end
+	local id = bot:GetPlayerID()
+	local sample = attackSamples[id]
+	if sample == nil or sample.bot ~= bot then
+		sample = { bot = bot }
+		attackSamples[id] = sample
+	end
+	if sample.at and now >= sample.at and now - sample.at < 0.1 then return end
+
+	local attackAt = bot:GetLastAttackTime()
+	local target = bot:GetAttackTarget()
+	if target and (target:IsNull() or target:GetTeam() ~= TEAM_DIRE) then target = nil end
+	-- An advancing engine timestamp is evidence of an attack. Attribute it only
+	-- when the attack target was the same in both samples.
+	local advanced = bot:IsAlive() and attackAt and sample.attackAt and attackAt > sample.attackAt
+	local stable = advanced and target and target == sample.target
+		and sample.at and now >= sample.at and now - sample.at <= 0.35
+	sample.at, sample.attackAt, sample.target = now, attackAt, target
+	if not advanced then return end
+
+	local order = state.order
+	if order == nil and not (stable and (target:IsHero() or target:IsTower())) then return end
+	local orderId = order and order.id or "-"
+	local entry = order and order.bots[id]
+	local assignment = entry and entry.state or "-"
+	local expected = order and Short(order.target or order.building) or "-"
+	local actual = stable and target or nil
+	if sample.loggedAt and now - sample.loggedAt < 4 and sample.loggedTarget == actual
+		and sample.loggedOrder == orderId and sample.loggedAssignment == assignment then
+		return
+	end
+	sample.loggedAt, sample.loggedTarget = now, actual
+	sample.loggedOrder, sample.loggedAssignment = orderId, assignment
+	TraceOrderInput("attack bot=%s player=%d id=%s assigned=%s expected=%s target=%s sample=%s",
+		Short(bot), id, tostring(orderId), assignment, expected, Short(actual), stable and "stable" or "uncertain")
+end
+
+
 local function Dist(a, b)
 	local dx, dy = a.x - b.x, a.y - b.y
 	return math.sqrt(dx * dx + dy * dy)
@@ -613,6 +662,24 @@ local function LeaveOrder(order, entry, why)
 	end
 end
 
+-- B1 calls supersede the corresponding part of a previous order.
+function Orders.B1Replace(id)
+	state.prevPing = nil
+	if not id then state.chat=nil end
+	state.b1Since = GameTime()
+	local order = state.order
+	if id then
+		if order and order.bots[id] then LeaveOrder(order, order.bots[id], "b1-call") end
+		if state.danger and state.danger.bots[id] then LeaveOrder(state.danger,state.danger.bots[id],"b1-call") end
+	else
+		EndOrder("b1-call")
+		Finish("danger", "b1-call")
+	end
+	for i = #state.replies, 1, -1 do
+		if not id or state.replies[i].speakerId == id then table.remove(state.replies, i) end
+	end
+end
+
 -- Nobody can go: the nearest bot and why it can't (dead bots: the first one back), from Rules.PickResponders'
 -- decisions.
 local function NearestRefuser(decisions, unitById)
@@ -678,6 +745,9 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked)
 		building, buildingTier = building or found.ourBuilding, buildingTier or found.ourTier
 	end
 	local cands = Candidates(loc, lane)
+	if aiabNative and GetTeam()==TEAM_RADIANT then
+		require(GetScriptDirectory().."/aiab_calls").candidates(Fu.Role,cands,via,tier)
+	end
 	local aliveAllies = 0
 	for slot = 1, #GetTeamPlayers(GetTeam()) do
 		local member = GetTeamMember(slot)
@@ -850,6 +920,9 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked)
 	elseif verdict ~= "refuse" then
 		EndOrder("replaced")
 		state.order = order
+		if aiabNative and GetTeam()==TEAM_RADIANT then
+			require(GetScriptDirectory().."/aiab_calls").accept(Fu.Role,order)
+		end
 	end
 	return order, verdict, why
 end
@@ -868,6 +941,17 @@ function Orders.OnChat(chatEvent)
 	if senderId == nil or IsPlayerBot(senderId) or not Fu.Role.IsAllyMemberID(senderId) then
 		return true
 	end
+	if aiabNative and GetTeam()==TEAM_RADIANT and (Fu.Role.aiabCall or Fu.Role.aiabPoint) then
+		if not chatEvent.team_only or not require(GetScriptDirectory().."/aiab_handoff").captain(senderId) then return true end
+		if command.kind=="stop" then
+			local calls=require(GetScriptDirectory().."/aiab_calls")
+			calls.clear(Fu.Role,"stop")
+			calls.reply(Fu.Role,"Call canceled. Back to normal.")
+		end
+	end
+	TraceOrderInput("chat-input player=%d kind=%s lane=%s all=%s replaced=%s",
+		senderId, command.kind, command.lane or "-", tostring(command.all == true),
+		state.chat and state.chat.kind or "-")
 	state.chat = {
 		kind = command.kind,
 		lane = command.lane,
@@ -925,6 +1009,8 @@ local function StartChatOrder(chat, tickBot)
 		loc = human:GetLocation()
 	end
 	if loc == nil then
+		TraceOrderInput("chat-skip player=%d kind=%s lane=%s why=no-location",
+			chat.senderId, chat.kind, chat.lane or "-")
 		return
 	end
 	-- A chat command is FORCE NEAR; with "all" (`!push top all`) FORCE ALL (maintainer, 2026-11-23).
@@ -934,7 +1020,11 @@ end
 local function StartPingOrder(human, ping, tickBot)
 	local loc = ping.location
 	local facts, found = Orders.ReadSpot(loc, ping.normal_ping)
-	local kind = Rules.Classify(facts)
+	local kind
+	if aiabNative and GetTeam()==TEAM_RADIANT then
+		kind=require(GetScriptDirectory().."/aiab_calls").classify(Fu.Role,facts,found,loc)
+	end
+	kind=kind or Rules.Classify(facts)
 	local targetKey = nil
 	if found.target ~= nil then
 		targetKey = "hero" .. tostring(found.targetId)
@@ -1092,6 +1182,9 @@ local function KeepOrder()
 			end
 			if join then
 				entry.state, entry.logged, entry.after = "obey", false, entry.why or "in-fight"
+				if aiabNative and GetTeam()==TEAM_RADIANT then
+					require(GetScriptDirectory().."/aiab_calls").accept(Fu.Role,order,entry)
+				end
 			end
 		end
 	end
@@ -1137,14 +1230,18 @@ end
 
 -- Run by every bot from mode_assemble_generic.lua's GetDesire; the team's work happens at most every TICK_SECONDS.
 function Orders.Tick(bot)
-	if bot == nil or not bot:IsBot() or GetGameState() ~= GAME_STATE_GAME_IN_PROGRESS then
+	if bot == nil or not bot:IsBot() or (GetGameState() ~= GAME_STATE_GAME_IN_PROGRESS
+		and not (GetGameState()==GAME_STATE_PRE_GAME and GetTeam()==TEAM_RADIANT and Fu.Role.aiabReady)) then
 		return
 	end
 	SayPendingReply(bot)
 	local now = GameTime()
+	if aiabNative then TraceOrderAttack(bot, now) end
 	-- The ping is read on every bot's think, before the tick gate: only the newest ping is visible, so a fast burst
 	-- (3 clicks within 0.4s) read every TICK_SECONDS would count as 2. It only does work when a new ping arrives.
 	local human, ping = Orders.NewestHumanPing()
+	-- Only the native listener consumes a B1 destination ping.
+	if captain and ping and (Fu.Role.aiabPoint or Fu.Role.aiabPingAt == ping.time) then ping = nil end
 	if
 		human ~= nil
 		and ping ~= nil
@@ -1153,6 +1250,15 @@ function Orders.Tick(bot)
 		and now - ping.time <= PING_FRESH_SECONDS
 	then
 		state.lastPingTime = ping.time
+		TraceOrderInput("ping-input player=%d from=%s at=%.0f,%.0f normal=%s age=%.2f",
+			human:GetPlayerID(), Short(human), ping.location.x, ping.location.y,
+			tostring(ping.normal_ping), now - ping.time)
+		-- A ping first observed after a newer call must not undo it.
+		if state.b1Since and ping.time<=state.b1Since then return end
+		if aiabNative and GetTeam()==TEAM_RADIANT and Fu.Role.aiabPoint
+			and require(GetScriptDirectory().."/aiab_tactics").point(Fu.Role,human,ping) then
+			return
+		end
 		-- A ping in our own fountain area is never an order (maintainer 2026-11-23: five pings there are the
 		-- credit line in ping_streak.lua, #217); without this, 3+ quick pings there forced the team home. Measured
 		-- from the spawn point and from the fountain building (game 077: a ping on the building was not skipped).

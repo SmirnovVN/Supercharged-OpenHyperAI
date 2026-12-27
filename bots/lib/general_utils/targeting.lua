@@ -47,12 +47,15 @@ local function installTargeting(Fu)
 		return nil
 	end
 	function Fu.GetProperTarget(unit)
+		if captain and not captain:Live(unit) then return nil end
 		local target = nil
 		if unit:GetTeam() == GetBot():GetTeam() then
 			target = unit:GetTarget()
 		end
+		if captain then target = captain:Live(target) end
 		if target == nil and unit:CanBeSeen() then
 			target = unit:GetAttackTarget()
+			if captain then target = captain:Live(target) end
 		end
 		if target ~= nil and target:GetTeam() == unit:GetTeam() and (target:IsHero() or target:IsBuilding()) then
 			target = nil

@@ -28,7 +28,7 @@ local function installHeroInfo(Fu)
 		return position
 	end
 	function Fu.GetExpectedLane(hero)
-		if IsLanMode and IsLanMode() then
+		if (not captain or hero ~= captain.hero) and IsLanMode and IsLanMode() then
 			local assignedLane = hero:GetAssignedLane()
 			if assignedLane == LANE_TOP or assignedLane == LANE_MID or assignedLane == LANE_BOT then
 				return assignedLane
