@@ -16,10 +16,14 @@ return function(s,queue,shop,tactics)
     local usage=call("usage",load,root.."/ability_item_usage_generic") or {}
     local timing=call("timing",load,root.."/lib/systems/last_hit_timing")
     print("[B1] AI modes="..controller.count.."/"..#s.factories.modes.." items="..tostring(usage.items~=nil))
+    local function directCall()
+        local role=s.fu.Role
+        return role and role.aiabCall and tactics.moving(role,h)
+    end
     -- SOHAI watches the attack animation each frame, independently of mode scoring.
     if timing then
         s.watchHit=function()
-            if o._lhTiming and h:IsAlive() then
+            if o._lhTiming and h:IsAlive() and not directCall() then
                 o.next=nil
                 if call("timing.tick",timing.Tick,h) then return o.next end
             end
@@ -46,6 +50,11 @@ return function(s,queue,shop,tactics)
             s.dead=false
             call("buyback",usage.buyback)
         end
+        local direct=directCall()
+        if direct then
+            -- Supersede queued movement even when a cast is still settling.
+            o.queue,o._lhTiming,o.target=nil,nil,nil
+        end
         if now>=(s.courierAt or -999) then
             s.courierAt=now+0.5
             if o.theCourier and not o:Live(o.theCourier) then o.theCourier=nil end
@@ -55,7 +64,7 @@ return function(s,queue,shop,tactics)
         if not h:IsAlive() or blocked then return deferred(blocked or "dead") end
         local waiting,command=queue.tick(o,now)
         if waiting then return deferred("queued-action",command) end
-        local purchase=call("shop",shop.tick,s,now)
+        local purchase=call("shop",shop.tick,s,now,not not direct)
         if purchase then return deferred("inventory-"..purchase[1],purchase) end
         o.next=nil
         if h:IsInvulnerable() then
@@ -63,11 +72,19 @@ return function(s,queue,shop,tactics)
             if s.ai.bThinkWhileInvulnerable then call("skills",s.ai.SkillsComplement) return o.next end
             return deferred("invulnerable")
         end
-        local best,order=controller.choose()
+        local best,order
+        if not direct then best,order=controller.choose() end
         o.next=nil
         if h:GetAbilityPoints()>0 and now>=(s.trainAt or -999) then
             s.trainAt=now+1
             call("train",usage.train)
+        end
+        if direct then
+            -- Service actions consume their own tick. A direct order owns movement
+            -- and combat so automatic casts cannot break Smoke or start a chase.
+            if o.next then return deferred("train",o.next) end
+            tactics.act(s.fu.Role,h,o,s.fu)
+            return o.next,"assemble","captain-call"
         end
         local priority
         if not o.next then

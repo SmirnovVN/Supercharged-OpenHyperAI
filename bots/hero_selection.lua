@@ -797,14 +797,7 @@ local function chooseHeroForSlot(slot, playerId)
 	return heroName
 end
 local TeamOrder = require(GetScriptDirectory() .. "/lib/systems/team_order")
-local aiabAssigned
-local function assignCaptain()
-	if aiabNative and not aiabAssigned then
-		aiabAssigned = require(GetScriptDirectory() .. "/lib/captain/draft").assign(Role, PosRules, ApplyLanesFromRoles)
-	end
-end
 local function pickNextBotHero()
-	assignCaptain()
 	local teamPlayers = GetTeamPlayers(GetTeam(), true)
 	-- Keep debug force-pick order stable (pos 1..N as listed); also a fully forced lineup or custom bot names, so the
 	-- name of each slot matches the position it plays (HeroSelection.KeepPickOrder).
@@ -842,8 +835,7 @@ local function pickNextBotHero()
 			and GameTime() >= (pickState.NextPickAt[slot] or math.huge)
 		then
 			local roleIdx = TeamOrder.RoleIndex(rolePlayers, playerId, slot)
-			local pickIndex = aiabAssigned and not hasDebugForcedPicks and Role.RoleAssignment[ownTeamKey][roleIdx] or roleIdx
-			local heroName = chooseHeroForSlot(pickIndex, playerId)
+			local heroName = chooseHeroForSlot(roleIdx, playerId)
 			SelectHero(playerId, heroName)
 			pickState.NextPickAt[slot] = math.huge
 			print(
@@ -944,7 +936,7 @@ local function handleChatCommand(text, senderId, teamOnly)
 		local posCommand = PosRules.Parse(command)
 		if posCommand ~= nil then
 			handlePosCommand(posCommand, command, senderId, teamPlayers)
-			if aiabNative then require(GetScriptDirectory() .. "/lib/captain/draft").log(senderId, teamPlayers, ShortHeroName, Role.RoleAssignment[ownTeamKey]) end
+			if captainDraft then captainDraft.log(senderId, teamPlayers, ShortHeroName, Role.RoleAssignment[ownTeamKey]) end
 		elseif action == "!pick" and GetGameMode() ~= GAMEMODE_CM and GetGameMode() ~= GAMEMODE_REVERSE_CM then
 			log("Picking hero %s, is-for-ally: %s", argument, teamOnly)
 			local heroName = GetHumanChatHero(argument)
@@ -1072,8 +1064,8 @@ function GetHumanChatHero(heroQuery)
 	return ""
 end
 function SelectHeroChatCallback(senderId, text, teamOnly)
-	if aiabNative then
-		local handled, result = require(GetScriptDirectory() .. "/lib/captain/draft").chat(Role, senderId, text, teamOnly)
+	if captainDraft then
+		local handled, result = captainDraft.chat(Role, senderId, text, teamOnly)
 		if handled then return result end
 	end
 	-- The other team's `!sp` confirmation in all chat before the horn (localization.lua FollowLanguageReply).
@@ -1127,7 +1119,6 @@ function GetBotNames()
 end
 local chatCallbackInstalled = false
 function UpdateLaneAssignments()
-	if GetGameState()==GAME_STATE_PRE_GAME then assignCaptain() end
 	local teamKey = GetTeam() == TEAM_RADIANT and "TEAM_RADIANT" or "TEAM_DIRE"
 	if GetGameMode() == GAMEMODE_MO then
 		Role.RoleAssignment[teamKey] = { 2, 2, 2, 2, 2 }

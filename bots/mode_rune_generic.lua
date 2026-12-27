@@ -1715,7 +1715,7 @@ function Think()
 		doing("stash-back")
 		return
 	end
-	if (DotaTime() < -70 or ((aiabNative or captain) and GetTeam()==TEAM_RADIANT
+	if (DotaTime() < -70 or ((aiabNative or captain)
 		and GetGameState()==GAME_STATE_PRE_GAME
 		and (not Fu.Role.aiabReady or DotaTime() < (Fu.Role.aiabShopUntil or -1000))))
 		and bot._openingShopDone ~= true and bot:DistanceFromFountain() < 2200 then

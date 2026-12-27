@@ -1,15 +1,15 @@
 local CaptainOrders = {}
 
-function CaptainOrders.trace(state, Short, aiabNative)
+function CaptainOrders.trace(state, Short, enabled)
 	local function TraceOrderInput(fmt, ...)
-		if aiabNative and GetTeam() == TEAM_RADIANT then
+		if enabled then
 			print(string.format("[SHy-PING] t=%.2f " .. fmt, DotaTime(), ...))
 		end
 	end
 
 	local attackSamples = {}
 	local function TraceOrderAttack(bot, now)
-		if GetTeam() ~= TEAM_RADIANT or not bot.GetLastAttackTime or not bot.GetAttackTarget
+		if not bot.GetLastAttackTime or not bot.GetAttackTarget
 			or bot:IsIllusion() then
 			return
 		end
@@ -23,7 +23,7 @@ function CaptainOrders.trace(state, Short, aiabNative)
 
 		local attackAt = bot:GetLastAttackTime()
 		local target = bot:GetAttackTarget()
-		if target and (target:IsNull() or target:GetTeam() ~= TEAM_DIRE) then target = nil end
+		if target and (target:IsNull() or target:GetTeam() ~= GetOpposingTeam()) then target = nil end
 		-- An advancing engine timestamp is evidence of an attack. Attribute it only
 		-- when the attack target was the same in both samples.
 		local advanced = bot:IsAlive() and attackAt and sample.attackAt and attackAt > sample.attackAt
@@ -69,12 +69,11 @@ function CaptainOrders.replace(id, state, LeaveOrder, EndOrder, Finish)
 	end
 end
 
-function CaptainOrders.blocked(role, chatEvent, command, state, TraceOrderInput)
+function CaptainOrders.blocked(calls, role, chatEvent, command, state, TraceOrderInput)
 	local senderId = chatEvent.player_id
-	if GetTeam()==TEAM_RADIANT and (role.aiabCall or role.aiabPoint) then
-		if not chatEvent.team_only or not require(GetScriptDirectory().."/aiab_handoff").captain(senderId) then return true end
+	if role.aiabCall or role.aiabPoint then
+		if not chatEvent.team_only or not calls.captain(senderId) then return true end
 		if command.kind=="stop" then
-			local calls=require(GetScriptDirectory().."/aiab_calls")
 			calls.clear(role,"stop")
 			calls.reply(role,"Call canceled. Back to normal.")
 		end

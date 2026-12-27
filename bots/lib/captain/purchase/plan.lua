@@ -36,7 +36,7 @@ return function(services)
     function Plan.tick(bot,role,item,buy,reset,position)
         local s=role.aiabBuys[bot:GetPlayerID()]
         if not s or not (s.active or s.change or s.build) then return false end
-        if services.ally(s.id)~=bot or bot:GetTeam()~=TEAM_RADIANT then return false end
+        if services.ally(s.id)~=bot or bot:GetTeam()~=GetTeam() then return false end
         if not bot:IsAlive() then return true end
         local b=s.build
         if b and not b.cancel and (b.complete or b.paused) and not s.change and not s.active then return true end

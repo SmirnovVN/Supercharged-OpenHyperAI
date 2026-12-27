@@ -1,4 +1,8 @@
 local trace={}
+function trace.attach(s,name)
+    s.isLich=name=="hero_lich"
+    if s.isLich then s.orders.TraceFrostBlastSkip=trace.frostBlast end
+end
 function trace.frostBlast(self,reason,ability,target,stage)
     if self.active~=BOT_MODE_ATTACK then return end
     local now=DotaTime()

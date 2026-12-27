@@ -1132,7 +1132,9 @@ function FarmMode.DefendPingYield(desire)
 	return false
 end
 function FarmMode.SplitFarm()
-	return Fu.Role.aiabCall and require(GetScriptDirectory().."/aiab_tactics").farming(Fu.Role,bot)
+	local id = bot:GetPlayerID()
+	local p = Fu.Role.aiabCall and Fu.Role.aiabCall[id]
+	return p and p.units[id] == bot and bot:IsAlive() and DotaTime() < p.expires and p.farm and p.farm[id]
 end
 function GetDesire()
 	if ShouldSkipBotThink(GetBot()) then

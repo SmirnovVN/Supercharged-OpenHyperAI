@@ -118,7 +118,7 @@ local function Log(fmt, ...)
 end
 
 local CaptainOrders = require(GetScriptDirectory() .. "/lib/captain/orders")
-local TraceOrderInput, TraceOrderAttack = CaptainOrders.trace(state, Short, aiabNative)
+local TraceOrderInput, TraceOrderAttack = CaptainOrders.trace(state, Short, orderBridge)
 
 local function Dist(a, b)
 	local dx, dy = a.x - b.x, a.y - b.y
@@ -685,8 +685,8 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked,
 		building, buildingTier = building or found.ourBuilding, buildingTier or found.ourTier
 	end
 	local cands = Candidates(loc, lane)
-	if aiabNative and GetTeam()==TEAM_RADIANT then
-		require(GetScriptDirectory().."/aiab_calls").candidates(Fu.Role,cands,via,tier,revision)
+	if orderBridge then
+		orderBridge.candidates(Fu.Role,cands,via,tier,revision)
 	end
 	local aliveAllies = 0
 	for slot = 1, #GetTeamPlayers(GetTeam()) do
@@ -746,7 +746,7 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked,
 	end
 	local order = {
 		id = state.nextId,
-		b1Revision = revision or (aiabNative and Fu.Role.aiabRevision) or 0,
+		b1Revision = revision or (orderBridge and Fu.Role.aiabRevision) or 0,
 		kind = kind,
 		via = via,
 		tier = tier,
@@ -861,8 +861,8 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked,
 	elseif verdict ~= "refuse" then
 		EndOrder("replaced")
 		state.order = order
-		if aiabNative and GetTeam()==TEAM_RADIANT then
-			require(GetScriptDirectory().."/aiab_calls").accept(Fu.Role,order)
+		if orderBridge then
+			orderBridge.accept(Fu.Role,order)
 		end
 	end
 	return order, verdict, why
@@ -882,14 +882,14 @@ function Orders.OnChat(chatEvent)
 	if senderId == nil or IsPlayerBot(senderId) or not Fu.Role.IsAllyMemberID(senderId) then
 		return true
 	end
-	if aiabNative and CaptainOrders.blocked(Fu.Role, chatEvent, command, state, TraceOrderInput) then return true end
+	if orderBridge and CaptainOrders.blocked(orderBridge, Fu.Role, chatEvent, command, state, TraceOrderInput) then return true end
 	state.chat = {
 		kind = command.kind,
 		lane = command.lane,
 		all = command.all,
 		cmd = command.cmd,
 		senderId = senderId,
-		b1Revision = (aiabNative and Fu.Role.aiabRevision) or 0,
+		b1Revision = (orderBridge and Fu.Role.aiabRevision) or 0,
 		at = GameTime(),
 	}
 	return true
@@ -953,8 +953,8 @@ local function StartPingOrder(human, ping, tickBot)
 	local loc = ping.location
 	local facts, found = Orders.ReadSpot(loc, ping.normal_ping)
 	local kind
-	if aiabNative and GetTeam()==TEAM_RADIANT then
-		kind=require(GetScriptDirectory().."/aiab_calls").classify(Fu.Role,facts,found,loc)
+	if orderBridge then
+		kind=orderBridge.classify(Fu.Role,facts,found,loc)
 	end
 	kind=kind or Rules.Classify(facts)
 	local targetKey = nil
@@ -1112,14 +1112,14 @@ local function KeepOrder()
 					end
 				end
 			end
-			if join and aiabNative and GetTeam()==TEAM_RADIANT
-				and require(GetScriptDirectory().."/aiab_calls").superseded(Fu.Role,entry.unit:GetPlayerID(),order.b1Revision) then
+			if join and orderBridge
+				and orderBridge.superseded(Fu.Role,entry.unit:GetPlayerID(),order.b1Revision) then
 				LeaveOrder(order,entry,"b1-call")
 				if state.order ~= order then return end
 			elseif join then
 				entry.state, entry.logged, entry.after = "obey", false, entry.why or "in-fight"
-				if aiabNative and GetTeam()==TEAM_RADIANT then
-					require(GetScriptDirectory().."/aiab_calls").accept(Fu.Role,order,entry)
+				if orderBridge then
+					orderBridge.accept(Fu.Role,order,entry)
 				end
 			end
 		end
@@ -1167,12 +1167,12 @@ end
 -- Run by every bot from mode_assemble_generic.lua's GetDesire; the team's work happens at most every TICK_SECONDS.
 function Orders.Tick(bot)
 	if bot == nil or not bot:IsBot() or (GetGameState() ~= GAME_STATE_GAME_IN_PROGRESS
-		and not (GetGameState()==GAME_STATE_PRE_GAME and GetTeam()==TEAM_RADIANT and Fu.Role.aiabReady)) then
+		and not (GetGameState()==GAME_STATE_PRE_GAME and Fu.Role.aiabReady)) then
 		return
 	end
 	SayPendingReply(bot)
 	local now = GameTime()
-	if aiabNative then TraceOrderAttack(bot, now) end
+	if orderBridge then TraceOrderAttack(bot, now) end
 	-- The ping is read on every bot's think, before the tick gate: only the newest ping is visible, so a fast burst
 	-- (3 clicks within 0.4s) read every TICK_SECONDS would count as 2. It only does work when a new ping arrives.
 	local human, ping = Orders.NewestHumanPing()
@@ -1191,8 +1191,8 @@ function Orders.Tick(bot)
 			tostring(ping.normal_ping), now - ping.time)
 		-- A ping first observed after a newer call must not undo it.
 		if state.b1Since and ping.time<=state.b1Since then return end
-		if aiabNative and GetTeam()==TEAM_RADIANT and Fu.Role.aiabPoint
-			and require(GetScriptDirectory().."/aiab_tactics").point(Fu.Role,human,ping) then
+		if orderBridge and Fu.Role.aiabPoint
+			and orderBridge.point(Fu.Role,human,ping) then
 			return
 		end
 		-- A ping in our own fountain area is never an order (maintainer 2026-11-23: five pings there are the

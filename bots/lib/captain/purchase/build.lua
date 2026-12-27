@@ -12,7 +12,7 @@ return function(services,recipes)
     -- Keep its pre-payment inventory until we can see the part or its upgrade.
     function Plan.native(bot,buyer)
         local name=bot.currBuyingBasicItem
-        local watch=builds[bot:GetUnitName()] and bot:GetTeam()==TEAM_RADIANT and not supplies[name]
+        local watch=builds[bot:GetUnitName()] and not supplies[name]
         local before=watch and inventory(bot)
         local result=buyer:ActionImmediate_PurchaseItem(name)
         if before and result==PURCHASE_ITEM_SUCCESS then
