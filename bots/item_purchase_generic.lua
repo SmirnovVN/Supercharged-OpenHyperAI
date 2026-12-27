@@ -1743,8 +1743,9 @@ function ItemPurchaseThink()
 	courierValue = bot:GetCourierValue()
 	stashValue = bot:GetStashValue()
 	fountainDistance = bot:DistanceFromFountain()
-	local ordered = aiabPlan and Fu.Role.aiabBuys and aiabPlan.tick(bot, Fu.Role, Item, BuyBasicItem, ResetBuyState, Fu.GetPosition)
-	if aiabPlan and bot.aiabBuild and aiabPlan.clean(bot,Fu.Role,Item) then return end
+	local buyer = aiabPlan and aiabPlan.buyer(Fu.Role, bot)
+	local ordered = buyer and aiabPlan.tick(bot, buyer, Item, BuyBasicItem, ResetBuyState, Fu.GetPosition)
+	if buyer and bot.aiabBuild and aiabPlan.clean(bot, buyer, Item) then return end
 	if not ordered then QueueRightclickCounters() end
 	PromoteBackpackCounters()
 	if not bot.aiabBuild then PreferBloodGrenadeOverBranch() end
@@ -1805,7 +1806,7 @@ function ItemPurchaseThink()
 			end
 		end
 	end
-	if not ordered or aiabPlan.restock(bot,Fu.Role) then
+	if not ordered or aiabPlan.restock(buyer) then
 	if Role["supportExist"] == nil then
 		Role.UpdateSupportStatus(bot)
 	end

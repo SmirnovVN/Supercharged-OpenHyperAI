@@ -14,27 +14,25 @@ return function(services)
     local oneoff=require(root.."/lib/captain/purchase/oneoff")(services,recipes)
     local payment=require(root.."/lib/captain/purchase/transaction")(services,recipes)
     local wait,copies=services.wait,recipes.copies
-    local Plan={native=build.native,nativeParts=build.nativeParts,observe=payment.observe}
+    local Plan={buyer=services.buyer,native=build.native,nativeParts=build.nativeParts,observe=payment.observe}
 
     -- Leave ward, TP and other supply decisions with SOHAI. Avoid an unrelated
     -- debit during a payment, or it could obscure the exact change in gold.
-    function Plan.restock(bot,role)
-        local s=role.aiabBuys[bot:GetPlayerID()]
+    function Plan.restock(s)
         local b=s and s.build
         return b and not b.cancel and not s.active and not s.change and not (b.current and b.current.pending)
     end
 
-    function Plan.clean(bot,role,item)
-        if Plan.restock(bot,role) then
-            return stock.clean(bot,role.aiabBuys[bot:GetPlayerID()],item,includes)
+    function Plan.clean(bot,s,item)
+        if Plan.restock(s) then
+            return stock.clean(bot,s,item,includes)
         end
     end
 
     -- Called inside the native think after SOHAI's frame, clone and role checks.
     -- buy() keeps the AI's gold, space and shop checks. The callback replaces
     -- its synchronous finish/retry path only for this one component.
-    function Plan.tick(bot,role,item,buy,reset,position)
-        local s=role.aiabBuys[bot:GetPlayerID()]
+    function Plan.tick(bot,s,item,buy,reset,position)
         if not s or not (s.active or s.change or s.build) then return false end
         if services.ally(s.id)~=bot or bot:GetTeam()~=GetTeam() then return false end
         if not bot:IsAlive() then return true end

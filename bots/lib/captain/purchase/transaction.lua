@@ -8,8 +8,7 @@ return function(services,recipes)
 
     -- The normal purchase think runs only once a second. Sample the balance
     -- before that gate, so passive gold does not mask a next-frame debit.
-    function Payment.observe(bot,role)
-        local s=role.aiabBuys[bot:GetPlayerID()]
+    function Payment.observe(bot,s)
         local current=s and s.build and s.build.current
         local p=current and current.pending or s and s.active and s.active.pending
         if p and not p.debit and DotaTime()-p.time<=2 and services.ally(s.id)==bot then
