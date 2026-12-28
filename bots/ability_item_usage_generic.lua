@@ -6975,12 +6975,18 @@ end
 -- (playerId -> DotaTime until which he is passed over) are passed over.
 function Reveal.FaderSpot(maxDist, skip)
 	Reveal.TrackFaders()
+	Reveal.Rules = Reveal.Rules or require(GetScriptDirectory() .. "/lib/systems/invis_counter_rules")
 	local now = DotaTime()
 	for playerId, fader in pairs(bot._faders) do
 		local info = GetHeroLastSeenInfo(playerId)
 		local lastSeen = info ~= nil and info[1] or nil
-		local loc = lastSeen ~= nil and lastSeen.location or fader.loc
-		local gone = lastSeen == nil or lastSeen.time_since_seen > 0.1
+		-- In sight this frame: his handle's spot, not a last-seen spot from before a teleport (FaderPlace).
+		local loc, gone = Reveal.Rules.FaderPlace(
+			fader.t == now,
+			fader.loc,
+			lastSeen ~= nil and lastSeen.location or nil,
+			lastSeen ~= nil and lastSeen.time_since_seen or nil
+		)
 		local skipped = skip ~= nil and (skip[playerId] or -1) > now
 		if gone and not skipped and GetUnitToLocationDistance(bot, loc) <= maxDist and IsLocationVisible(loc) then
 			return playerId, loc, fader.name
@@ -7012,6 +7018,77 @@ function Reveal.SentrySpotFor(loc)
 	end
 	return Vector(botLocation.x + dx / len * 480, botLocation.y + dy / len * 480, loc.z)
 end
+-- #612 (game 276; maintainer, 2026-12-28: "supports may plant sentry mid fights or chasing invisible enemies when
+-- needed"): a sentry in a fight, not only on a hero seen fading. Supports carry a Ward Dispenser, and the fight plant
+-- below was only on the plain Sentry Ward's rule, so it never ran for them (game 276: Io and Techies kept 2 sentries in
+-- their dispensers most of the game). Skipped players (playerId -> DotaTime) are passed over. Returns playerId, spot,
+-- hero name and why:
+--   fight  the bot goes on someone and a visible enemy hero within 900 can go invisible and is not revealed (the old
+--          plain-sentry rule; no Dust gate, a Dust can't reveal him before he vanishes);
+--   chase  the bot goes on someone and an enemy hero who can go invisible vanished within 900 in the last 2 s at a spot
+--          still in our vision (not in fog);
+--   hit    as chase, but he hit the bot in the last 2 s (invis_counter_rules.lua UnseenSentryReason).
+-- With a Dust ready only "fight" (the Dust rule covers a hero already gone).
+function Reveal.FightSpot(skip, dustReady)
+	Reveal.Rules = Reveal.Rules or require(GetScriptDirectory() .. "/lib/systems/invis_counter_rules")
+	local now = DotaTime()
+	local goingOn = Fu.IsGoingOnSomeone(bot)
+	bot._invisCapable = bot._invisCapable or {}
+	if goingOn then
+		for _, enemy in pairs(Fu.GetNearbyHeroes(bot, 1200, true, BOT_MODE_NONE) or {}) do
+			if
+				Fu.IsValidHero(enemy)
+				and not Fu.IsSuspiciousIllusion(enemy)
+				and Fu.IsInRange(bot, enemy, 900)
+				and Fu.CanCastOnMagicImmune(enemy)
+				and Fu.HasInvisibilityOrItem(enemy)
+				and not Fu.HasInvisCounterBuff(enemy)
+			then
+				local playerId = enemy:GetPlayerID()
+				bot._invisCapable[playerId] = true
+				if skip == nil or (skip[playerId] or -1) <= now then
+					return playerId, enemy:GetLocation(), enemy:GetUnitName(), "fight"
+				end
+			end
+		end
+	end
+	if dustReady or not goingOn and not bot:WasRecentlyDamagedByAnyHero(Reveal.Rules.HIT_SECONDS) then
+		return nil
+	end
+	local okR, roles = pcall(require, GetScriptDirectory() .. "/lib/data/hero_roles_map")
+	for _, playerId in pairs(GetTeamPlayers(GetOpposingTeam()) or {}) do
+		if skip == nil or (skip[playerId] or -1) <= now then
+			local name = GetSelectedHeroName(playerId)
+			local capable = bot._invisCapable[playerId] == true
+				or okR and type(roles) == "table" and roles.InvisHeroes ~= nil and roles.InvisHeroes[name] == 1
+			local info = capable and GetHeroLastSeenInfo(playerId) or nil
+			local lastSeen = info ~= nil and info[1] or nil
+			if lastSeen ~= nil then
+				-- His spot and 300 beyond it (seen from the bot) in our vision: one who just walked out of our vision
+				-- is in the fog, and a sentry gives no vision of its own (datafeed item 43: "Does not grant ground
+				-- vision"). As the Dust's fog-vanish rule checks a spot behind him.
+				local spot = lastSeen.location
+				local myLocation = bot:GetLocation()
+				local dx, dy = spot.x - myLocation.x, spot.y - myLocation.y
+				local len = math.max(1, math.sqrt(dx * dx + dy * dy))
+				local beyond = Vector(spot.x + dx / len * 300, spot.y + dy / len * 300, spot.z)
+				local why = Reveal.Rules.UnseenSentryReason({
+					alive = IsHeroAlive(playerId),
+					capable = true,
+					sinceSeen = lastSeen.time_since_seen,
+					dist = GetUnitToLocationDistance(bot, lastSeen.location),
+					spotVisible = IsLocationVisible(spot) and IsLocationVisible(beyond),
+					goingOn = goingOn,
+					hit = bot:WasRecentlyDamagedByPlayer(playerId, Reveal.Rules.HIT_SECONDS),
+				})
+				if why ~= nil then
+					return playerId, lastSeen.location, name, why
+				end
+			end
+		end
+	end
+	return nil
+end
 -- No sentry where True Sight already is (our towers, an allied sentry or Gem: Site.IsLocationHaveTrueSight),
 -- and none closer than 1050 (sentry True Sight radius, game files) to an allied sentry, so the circles
 -- do not overlap. User rule.
@@ -7033,13 +7110,22 @@ local function SentrySpotUseless(spot)
 end
 Usage.SentrySpotUseless = SentrySpotUseless
 function Usage.ConsiderSentryReveal(item, isDispenser)
-	if Reveal.ReadyMainItem("item_dust") ~= nil then
+	-- A dispenser with observers only has no sentry to plant: no fader or fight scan for it.
+	if isDispenser and (item:GetSecondaryCharges() or 0) <= 0 then
 		return BOT_ACTION_DESIRE_NONE
 	end
+	local dustReady = Reveal.ReadyMainItem("item_dust") ~= nil
 	-- Game 037: a skip cleared the fader and the next think re-added him (up to 30 lines/s). A skipped
 	-- fader is now passed over for 5s, so the skip is logged once per fader per 5s.
 	bot._sentrySkipUntil = bot._sentrySkipUntil or {}
-	local pid, loc, who = Reveal.FaderSpot(500 + 1000, bot._sentrySkipUntil)
+	local pid, loc, who, fightWhy = nil, nil, nil, nil
+	if not dustReady then
+		pid, loc, who = Reveal.FaderSpot(500 + 1000, bot._sentrySkipUntil)
+	end
+	-- #612: no fader, then a fight or a chase (Reveal.FightSpot), for the dispenser as for the plain sentry.
+	if pid == nil then
+		pid, loc, who, fightWhy = Reveal.FightSpot(bot._sentrySkipUntil, dustReady)
+	end
 	if pid == nil then
 		return BOT_ACTION_DESIRE_NONE
 	end
@@ -7050,11 +7136,12 @@ function Usage.ConsiderSentryReveal(item, isDispenser)
 			pcall(
 				print,
 				string.format(
-					"[SHy-ITEM] t=%.0f %s sentry-skip on %s why=%s hold=5s",
+					"[SHy-ITEM] t=%.0f %s sentry-skip on %s why=%s hold=5s by=%s",
 					DotaTime(),
 					(string.gsub(bot:GetUnitName(), "npc_dota_hero_", "")),
 					(string.gsub(tostring(who), "npc_dota_hero_", "")),
-					why
+					why,
+					fightWhy or "fader"
 				)
 			)
 			return BOT_ACTION_DESIRE_NONE
@@ -7077,6 +7164,23 @@ function Usage.ConsiderSentryReveal(item, isDispenser)
 			bot._revealToggleAt = DotaTime()
 			return BOT_ACTION_DESIRE_HIGH, bot, "unit", "dispenser-to-sentry"
 		end
+	end
+	if fightWhy ~= nil then
+		-- One plant order per hero per 2 s: a cast that does not go off is not ordered (and logged) every think.
+		bot._sentrySkipUntil[pid] = DotaTime() + 2
+		pcall(
+			print,
+			string.format(
+				"[SHy-ITEM] t=%.0f %s sentry-fight item=%s on %s why=%s dist=%d",
+				DotaTime(),
+				(string.gsub(bot:GetUnitName(), "npc_dota_hero_", "")),
+				isDispenser and "dispenser" or "sentry",
+				(string.gsub(tostring(who), "npc_dota_hero_", "")),
+				fightWhy,
+				math.floor(GetUnitToLocationDistance(bot, loc))
+			)
+		)
+		return BOT_ACTION_DESIRE_HIGH, Reveal.SentrySpotFor(loc), "ground", "sentry-fight"
 	end
 	bot._faders[pid] = nil
 	Reveal.Log(isDispenser and "dispenser-sentry" or "sentry", who, GetUnitToLocationDistance(bot, loc))
@@ -10019,38 +10123,10 @@ Usage.ConsiderItemDesire["item_veil_of_discord"] = function(item)
 	end
 	return BOT_ACTION_DESIRE_NONE
 end
+-- The fight plant that was here (going on someone, a visible enemy within 900 who can go invisible) is now
+-- Reveal.FightSpot "fight" inside ConsiderSentryReveal, shared with the Ward Dispenser (#612).
 Usage.ConsiderItemDesire["item_ward_sentry"] = function(item)
-	do
-		local desire, spot, kind, why = Usage.ConsiderSentryReveal(item, false)
-		if desire ~= nil and desire > 0 then
-			return desire, spot, kind, why
-		end
-	end
-	local castRange = 500 + castRangeBonus
-	local castType = "ground"
-	local hEffectTarget = nil
-	local castReason = nil
-	local enemyHeroes = Fu.GetNearbyHeroes(bot, 1200, true, BOT_MODE_NONE)
-	if Fu.IsGoingOnSomeone(bot) and #enemyHeroes >= 1 then
-		local chosenEnemy = nil
-		for _, enemy in pairs(enemyHeroes) do
-			if
-				Fu.IsValidHero(enemy)
-				and Fu.IsInRange(bot, enemy, 900)
-				and Fu.CanCastOnMagicImmune(enemy)
-				and Fu.HasInvisibilityOrItem(enemy)
-				and not enemy:HasModifier("modifier_slardar_amplify_damage")
-				and not enemy:HasModifier("modifier_item_dustofappearance")
-				and not Fu.Site.IsLocationHaveTrueSight(enemy:GetLocation())
-				and SentrySpotUseless(Fu.GetUnitTowardDistanceLocation(bot, enemy, castRange)) == nil
-			then
-				hEffectTarget = Fu.GetUnitTowardDistanceLocation(bot, enemy, castRange)
-				castReason = "插真眼针对:" .. Fu.Chat.GetNormName(enemy)
-				return BOT_ACTION_DESIRE_HIGH, hEffectTarget, castType, castReason
-			end
-		end
-	end
-	return BOT_ACTION_DESIRE_NONE
+	return Usage.ConsiderSentryReveal(item, false)
 end
 local ironwoodKillAssistCount = -1
 Usage.ConsiderItemDesire["item_ironwood_tree"] = function(item)
@@ -11108,17 +11184,19 @@ Usage.ConsiderItemDesire["item_dust"] = function(item)
 end
 -- Every Dust use says why (#15, game 048 22:27: Radiant dusted the bottom lane with no Dire hero near; the
 -- fog-vanish, Radiance and unseen-damage uses printed nothing).
-local function DustUse(why, name)
+-- dist: from the bot to the hero (or his last spot) the Dust is for, nil when it is for no one hero.
+local function DustUse(why, name, dist)
 	if DotaTime() >= (bot._dustUseLogAt or -999) then
 		bot._dustUseLogAt = DotaTime() + 2
 		pcall(
 			print,
 			string.format(
-				"[SHy-DUST] t=%.0f %s use why=%s on=%s",
+				"[SHy-DUST] t=%.0f %s use why=%s on=%s dist=%s",
 				DotaTime(),
 				(string.gsub(bot:GetUnitName(), "npc_dota_hero_", "")),
 				why,
-				name ~= nil and (string.gsub(name, "npc_dota_hero_", "")) or "-"
+				name ~= nil and (string.gsub(name, "npc_dota_hero_", "")) or "-",
+				dist ~= nil and string.format("%.0f", dist) or "-"
 			)
 		)
 	end
@@ -11137,6 +11215,12 @@ local function CanGoInvisible(playerId)
 	return bot._invisCapable[playerId] == true
 end
 DustDesire = function(item)
+	-- #612: a core's Dust in the way of a new item away from any shop (bots/lib/systems/core_dust.lua sets this once
+	-- the rules below had 10 s to use it on an enemy): used to free the slot instead of a walk to a shop to sell it.
+	if bot._coreDustUseFor ~= nil then
+		bot._coreDustUseFor = nil
+		return DustUse("need-slot", nil)
+	end
 	local radius = 1050
 	bot._invisCapable = bot._invisCapable or {}
 	-- #486: both loops below used to fetch the same 1600-unit enemy list separately.
@@ -11170,6 +11254,7 @@ DustDesire = function(item)
 				else
 					bot._invisSeen[playerId].loc = enemy:GetLocation()
 				end
+				bot._invisSeen[playerId].seenAt = now
 			end
 		end
 		for playerId, fader in pairs(bot._invisSeen) do
@@ -11192,8 +11277,15 @@ DustDesire = function(item)
 			else
 				local info = GetHeroLastSeenInfo(playerId)
 				local lastSeen = info ~= nil and info[1] or nil
-				local loc = lastSeen ~= nil and lastSeen.location or fader.loc
-				local gone = lastSeen == nil or lastSeen.time_since_seen > 0.1
+				-- In sight this frame: his handle's spot. Game 286 t=1975: the last-seen spot lagged Io's Relocate
+				-- return and this line said dist=11029 for a hero next to the bot (Reveal.Rules.FaderPlace).
+				Reveal.Rules = Reveal.Rules or require(GetScriptDirectory() .. "/lib/systems/invis_counter_rules")
+				local loc, gone = Reveal.Rules.FaderPlace(
+					fader.seenAt == now,
+					fader.loc,
+					lastSeen ~= nil and lastSeen.location or nil,
+					lastSeen ~= nil and lastSeen.time_since_seen or nil
+				)
 				local dist = GetUnitToLocationDistance(bot, loc)
 				local closest = Fu.IsClosestToDustLocation(bot, loc)
 				if closest then
@@ -11246,7 +11338,7 @@ DustDesire = function(item)
 							)
 						)
 					end
-					return DustUse("faded", fader.name)
+					return DustUse("faded", fader.name, dist)
 				end
 			end
 		end
@@ -11272,7 +11364,11 @@ DustDesire = function(item)
 						behindLoc = Fu.GetXUnitsTowardsLocation2(lastSeen.location, radiantFountain, 200)
 					end
 					if IsLocationVisible(behindLoc) and IsLocationPassable(behindLoc) then
-						return DustUse("fog-vanish", GetSelectedHeroName(playerId))
+						return DustUse(
+							"fog-vanish",
+							GetSelectedHeroName(playerId),
+							GetUnitToLocationDistance(bot, lastSeen.location)
+						)
 					end
 				end
 			end
@@ -11297,7 +11393,11 @@ DustDesire = function(item)
 				if lastSeenInfo ~= nil then
 					local lastSeen = lastSeenInfo[1]
 					if lastSeen ~= nil and GetUnitToLocationDistance(bot, lastSeen.location) < radius then
-						return DustUse("unseen-damage", GetSelectedHeroName(playerId))
+						return DustUse(
+							"unseen-damage",
+							GetSelectedHeroName(playerId),
+							GetUnitToLocationDistance(bot, lastSeen.location)
+						)
 					end
 				end
 			end
@@ -11313,7 +11413,7 @@ DustDesire = function(item)
 			then
 				local towersNearEnemy = enemy:GetNearbyTowers(700, true)
 				if towersNearEnemy == nil or #towersNearEnemy == 0 then
-					return DustUse("about-to-fade", enemy:GetUnitName())
+					return DustUse("about-to-fade", enemy:GetUnitName(), GetUnitToUnitDistance(bot, enemy))
 				end
 			end
 		end
