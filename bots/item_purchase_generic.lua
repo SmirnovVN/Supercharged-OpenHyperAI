@@ -1179,7 +1179,7 @@ function ItemPurchase.BuyPart(unit, track)
 	if captain then
 		return captain:Purchase(bot.currBuyingBasicItem, unit ~= bot, FinishBasicItem)
 	end
-	if track and aiabPlan then return aiabPlan.native(bot, unit) end
+	if track and purchasePlan then return purchasePlan.native(bot, unit) end
 	return unit:ActionImmediate_PurchaseItem(bot.currBuyingBasicItem)
 end
 local function BuyBasicItem(once)
@@ -1610,7 +1610,7 @@ function ItemPurchaseThink()
 		bot.rebuildCount = 0
 		bot.countInvCheck = 0
 	end
-	if bot.needPurchaseRebuild and not bot.aiabBuild then
+	if bot.needPurchaseRebuild and not bot.customBuildActive then
 		bot.needPurchaseRebuild = nil
 		local position = Fu.GetPosition(bot)
 		local heroFile = string.gsub(botName, "npc_dota_", "")
@@ -1743,12 +1743,12 @@ function ItemPurchaseThink()
 	courierValue = bot:GetCourierValue()
 	stashValue = bot:GetStashValue()
 	fountainDistance = bot:DistanceFromFountain()
-	local buyer = aiabPlan and aiabPlan.buyer(Fu.Role, bot)
-	local ordered = buyer and aiabPlan.tick(bot, buyer, Item, BuyBasicItem, ResetBuyState, Fu.GetPosition)
-	if buyer and bot.aiabBuild and aiabPlan.clean(bot, buyer, Item) then return end
+	local buyer = purchasePlan and purchasePlan.buyer(Fu.Role, bot)
+	local ordered = buyer and purchasePlan.tick(bot, buyer, Item, BuyBasicItem, ResetBuyState, Fu.GetPosition)
+	if buyer and bot.customBuildActive and purchasePlan.clean(bot, buyer, Item) then return end
 	if not ordered then QueueRightclickCounters() end
 	PromoteBackpackCounters()
-	if not bot.aiabBuild then PreferBloodGrenadeOverBranch() end
+	if not bot.customBuildActive then PreferBloodGrenadeOverBranch() end
 	if Item.TryPickupRoshanDrop(bot) then
 		return
 	end
@@ -1806,7 +1806,7 @@ function ItemPurchaseThink()
 			end
 		end
 	end
-	if not ordered or aiabPlan.restock(buyer) then
+	if not ordered or purchasePlan.restock(buyer) then
 	if Role["supportExist"] == nil then
 		Role.UpdateSupportStatus(bot)
 	end
@@ -2167,7 +2167,7 @@ function ItemPurchaseThink()
 			end
 		end
 	end
-	if not bot.aiabBuild then
+	if not bot.customBuildActive then
 	-- Witch Doctor: when packed, consume Gris-Gris (right-click Consume == Action_UseAbility; not SellItem).
 	-- Skip early game — starting consumables fill the bag; keep Gris-Gris until ~15m (turbo ~9m).
 	local grisMinTime = (GetGameMode() == GAMEMODE_TURBO or GetGameMode() == 23) and (9 * 60) or (15 * 60)
@@ -2727,8 +2727,8 @@ function ItemPurchaseThink()
 			return
 		end
 		local basicItems
-		if aiabPlan then
-			basicItems = aiabPlan.nativeParts(bot, Item)
+		if purchasePlan then
+			basicItems = purchasePlan.nativeParts(bot, Item)
 		else
 			basicItems = Item.GetBasicItems({ bot.currBuyingItemInPurchaseList })
 		end

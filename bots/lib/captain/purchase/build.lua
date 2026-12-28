@@ -16,7 +16,7 @@ return function(services,recipes)
         local before=watch and inventory(bot)
         local result=buyer:ActionImmediate_PurchaseItem(name)
         if before and result==PURCHASE_ITEM_SUCCESS then
-            bot.aiabIncoming={name=name,before=before,time=DotaTime()}
+            bot.pendingDelivery={name=name,before=before,time=DotaTime()}
         end
         return result
     end
@@ -77,8 +77,8 @@ return function(services,recipes)
         bot.purchaseListInReverseOrder=saved.queue
         bot._resumeBuy=saved.resume
         bot.hasBuyShard=saved.shard or owned.item_aghanims_shard~=nil
-        bot.aiabBuild=nil
-        bot.aiabResumed=true
+        bot.customBuildActive=nil
+        bot.resumedNativeBuild=true
         bot.rebuildCount=0
         s.build=nil
         local nextItem=saved.queue[#saved.queue]
@@ -90,7 +90,7 @@ return function(services,recipes)
     -- courier at cancellation can be consumed before a later goal is reached.
     function Plan.nativeParts(bot,item)
         local name=bot.currBuyingItemInPurchaseList
-        if bot.aiabResumed and catalog[name] and not supplies[name] then
+        if bot.resumedNativeBuild and catalog[name] and not supplies[name] then
             local owned=inventory(bot)
             if not owned then return end
             return remaining(item,name,owned)
@@ -114,26 +114,26 @@ return function(services,recipes)
             s.change=nil
             return
         end
-        local last=bot.aiabIncoming
+        local last=bot.pendingDelivery
         if last then
             for name,n in pairs(owned) do
                 if n>(last.before[name] or 0) and includes(item,name,last.name) then
-                    bot.aiabIncoming=nil
+                    bot.pendingDelivery=nil
                     break
                 end
             end
-            if bot.aiabIncoming and (b.waitingSince or DotaTime()-last.time<12) then
+            if bot.pendingDelivery and (b.waitingSince or DotaTime()-last.time<12) then
                 b.waitingSince=b.waitingSince or DotaTime()
                 if DotaTime()-b.waitingSince<12 then
                     wait(s,b,"Waiting for "..last.name.." from my previous build.")
                 else
                     services.reply(s,b,"Declined. Missing "..last.name..". Check delivery.",true)
                     s.change=nil
-                    bot.aiabIncoming=nil
+                    bot.pendingDelivery=nil
                 end
                 return
             end
-            bot.aiabIncoming=nil
+            bot.pendingDelivery=nil
         end
         -- Replace only the addressed bot's equipment queue. Never set
         -- needPurchaseRebuild: the role path may sell an existing pair of boots.
@@ -144,7 +144,7 @@ return function(services,recipes)
         b.profile=profile
         b.queue=reverse(goals)
         s.build=b
-        bot.aiabBuild=true
+        bot.customBuildActive=true
         bot.purchaseListInReverseOrder=b.queue
         bot._resumeBuy=nil
         bot.rebuildCount=0

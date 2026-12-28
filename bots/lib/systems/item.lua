@@ -480,7 +480,7 @@ function Item.GetComponentList(itemName)
 	return components
 end
 local sCompositeItems = {
-	-- Additional craftable items available through B1 purchase orders.
+	-- Additional craftable items available through captain purchase orders.
 	"item_bloodslinger",
 	"item_ristuls_devotion",
 	"item_skypiercer",

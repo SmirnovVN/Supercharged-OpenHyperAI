@@ -616,7 +616,7 @@ local function LeaveOrder(order, entry, why)
 	end
 end
 
-function Orders.B1Replace(id)
+function Orders.ReplaceAssignment(id)
 	CaptainOrders.replace(id, state, LeaveOrder, EndOrder, Finish)
 end
 
@@ -746,7 +746,7 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked,
 	end
 	local order = {
 		id = state.nextId,
-		b1Revision = revision or (orderBridge and orderBridge.revision(Fu.Role)) or 0,
+		assignmentRevision = revision or (orderBridge and orderBridge.revision(Fu.Role)) or 0,
 		kind = kind,
 		via = via,
 		tier = tier,
@@ -889,7 +889,7 @@ function Orders.OnChat(chatEvent)
 		all = command.all,
 		cmd = command.cmd,
 		senderId = senderId,
-		b1Revision = (orderBridge and orderBridge.revision(Fu.Role)) or 0,
+		assignmentRevision = (orderBridge and orderBridge.revision(Fu.Role)) or 0,
 		at = GameTime(),
 	}
 	return true
@@ -946,7 +946,7 @@ local function StartChatOrder(chat, tickBot)
 		return
 	end
 	-- A chat command is FORCE NEAR; with "all" (`!push top all`) FORCE ALL (maintainer, 2026-11-23).
-	Orders.Start(chat.kind, "chat", human, loc, found, tickBot, chat.all and "force-all" or "force-near", 1, nil, chat.b1Revision)
+	Orders.Start(chat.kind, "chat", human, loc, found, tickBot, chat.all and "force-all" or "force-near", 1, nil, chat.assignmentRevision)
 end
 
 local function StartPingOrder(human, ping, tickBot)
@@ -1113,8 +1113,8 @@ local function KeepOrder()
 				end
 			end
 			if join and orderBridge
-				and orderBridge.superseded(Fu.Role,entry.unit:GetPlayerID(),order.b1Revision) then
-				LeaveOrder(order,entry,"b1-call")
+				and orderBridge.superseded(Fu.Role,entry.unit:GetPlayerID(),order.assignmentRevision) then
+				LeaveOrder(order,entry,"captain-call")
 				if state.order ~= order then return end
 			elseif join then
 				entry.state, entry.logged, entry.after = "obey", false, entry.why or "in-fight"
@@ -1167,7 +1167,7 @@ end
 -- Run by every bot from mode_assemble_generic.lua's GetDesire; the team's work happens at most every TICK_SECONDS.
 function Orders.Tick(bot)
 	if bot == nil or not bot:IsBot() or (GetGameState() ~= GAME_STATE_GAME_IN_PROGRESS
-		and not (GetGameState()==GAME_STATE_PRE_GAME and Fu.Role.aiabReady)) then
+		and not (GetGameState()==GAME_STATE_PRE_GAME and captainDraft and captainDraft.ready(Fu.Role))) then
 		return
 	end
 	SayPendingReply(bot)
@@ -1176,7 +1176,7 @@ function Orders.Tick(bot)
 	-- The ping is read on every bot's think, before the tick gate: only the newest ping is visible, so a fast burst
 	-- (3 clicks within 0.4s) read every TICK_SECONDS would count as 2. It only does work when a new ping arrives.
 	local human, ping = Orders.NewestHumanPing()
-	-- Only the native listener consumes a B1 destination ping.
+	-- Only the native listener consumes a reserved destination ping.
 	if captain and ping and captainTasks and captainTasks().reservedPing(Fu.Role,ping.time) then ping = nil end
 	if
 		human ~= nil
@@ -1190,7 +1190,7 @@ function Orders.Tick(bot)
 			human:GetPlayerID(), Short(human), ping.location.x, ping.location.y,
 			tostring(ping.normal_ping), now - ping.time)
 		-- A ping first observed after a newer call must not undo it.
-		if state.b1Since and ping.time<=state.b1Since then return end
+		if state.assignmentSince and ping.time<=state.assignmentSince then return end
 		if orderBridge and orderBridge.point(Fu.Role,human,ping) then
 			return
 		end

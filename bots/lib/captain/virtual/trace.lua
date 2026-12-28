@@ -1,38 +1,7 @@
 local trace={}
-function trace.attach(s,name)
-    s.isLich=name=="hero_lich"
-    if s.isLich then s.orders.TraceFrostBlastSkip=trace.frostBlast end
-end
-function trace.frostBlast(self,reason,ability,target,stage)
-    if self.active~=BOT_MODE_ATTACK then return end
-    local now=DotaTime()
-    if now<(self.frostBlastLogAt or -math.huge) and reason==self.frostBlastLastReason then return end
-    if now<(self.frostBlastAnyLogAt or -math.huge) then return end
-    self.frostBlastLogAt,self.frostBlastLastReason,self.frostBlastAnyLogAt=now+2,reason,now+0.5
-    local h=self.hero
-    ability=ability or h:GetAbilityByName("lich_frost_nova")
-    if not ability or ability:IsNull() then return end
-    local mana,cost,level=h:GetMana(),ability:GetManaCost(),ability:GetLevel()
-    if reason=="not-castable" then
-        if level==0 then reason="unlearned"
-        elseif ability:GetCooldownTimeRemaining()>0 then reason="cooldown"
-        elseif mana<cost then reason="insufficient-mana" end
-    end
-    target=self:Live(target)
-    local targetName=target and target:GetUnitName() or "-"
-    local targetHP=target and string.format("%.0f/%.0f",target:GetHealth(),target:GetMaxHealth()) or "-"
-    print(string.format("[B1] FROST BLAST %s t=%.2f why=%s mana=%.0f/%.0f cost=%.0f level=%d lich_hp=%.0f/%.0f target=%s target_hp=%s",
-        stage or "skip",now,reason,mana,h:GetMaxMana(),cost,level,h:GetHealth(),h:GetMaxHealth(),targetName,targetHP))
-end
-function trace.unavailable(s,reason)
-    if s.isLich and s.orders then
-        local o=s.orders
-        pcall(o.TraceFrostBlastSkip,o,reason,nil,o.target,"not-evaluated")
-    end
-end
 local tracedModes={attack=true,retreat=true,laning=true,farm=true,lotus_pool=true,ward=true,team_roam=true}
 function trace.decision(s,now,order,reason)
-    if not s.isLich or not tracedModes[s.mode] or now<(s.decisionLogAt or -math.huge) then return end
+    if not tracedModes[s.mode] or now<(s.decisionLogAt or -math.huge) then return end
     local action,name=order and order[1] or "none",order and order[4] or "-"
     local key=s.mode.."/"..(reason or "-").."/"..action.."/"..name
     if s.decisionKey==key and now<s.repeatDecisionAt then return end
@@ -62,16 +31,4 @@ function trace.log(line)
     end
 end
 
-function trace.beforeSkills(s)
-    local o=s.orders
-    o.frostBlastEvaluated,o.frostBlastDeferred=nil,nil
-end
-
-function trace.afterSkills(s,ok)
-    local o=s.orders
-    if s.isLich and not o.frostBlastEvaluated then
-        trace.unavailable(s,not ok and "skills-error" or o.frostBlastDeferred
-            or (o.next and "skill-"..(o.next[4] or o.next[1])) or "skills-returned")
-    end
-end
 return trace

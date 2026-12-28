@@ -51,18 +51,18 @@ function CaptainOrders.trace(state, Short, enabled)
 	return TraceOrderInput, TraceOrderAttack
 end
 
--- B1 calls supersede the corresponding part of a previous order.
+-- Captain calls supersede the corresponding part of a previous order.
 function CaptainOrders.replace(id, state, LeaveOrder, EndOrder, Finish)
 	state.prevPing = nil
 	if not id then state.chat=nil end
-	state.b1Since = GameTime()
+	state.assignmentSince = GameTime()
 	local order = state.order
 	if id then
-		if order and order.bots[id] then LeaveOrder(order, order.bots[id], "b1-call") end
-		if state.danger and state.danger.bots[id] then LeaveOrder(state.danger,state.danger.bots[id],"b1-call") end
+		if order and order.bots[id] then LeaveOrder(order, order.bots[id], "captain-call") end
+		if state.danger and state.danger.bots[id] then LeaveOrder(state.danger,state.danger.bots[id],"captain-call") end
 	else
-		EndOrder("b1-call")
-		Finish("danger", "b1-call")
+		EndOrder("captain-call")
+		Finish("danger", "captain-call")
 	end
 	for i = #state.replies, 1, -1 do
 		if not id or state.replies[i].speakerId == id then table.remove(state.replies, i) end

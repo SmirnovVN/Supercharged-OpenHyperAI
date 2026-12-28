@@ -37,7 +37,7 @@ local wardModeOffUntil = -math.huge
 -- Switched off on purpose: the ping when a ward is planted (user request) and per-try plant logging. The ward chat
 -- lines need `!debug` instead (ChatRules).
 local ANNOUNCE_WARD_PLANT = false
-local LOG_PLANT_TRIES = captain ~= nil
+local LOG_PLANT_TRIES = false
 local function DispenserSentryCharges(item)
 	if item == nil or item.GetSecondaryCharges == nil then
 		return 0
@@ -741,12 +741,12 @@ function WardMode.WardThink()
 				if observerWard:GetName() == "item_ward_observer" then
 					AnnounceWard("observer")
 					WardMode.WardThinkActed = true
-					pcall(LogPlantTry, "observer", observerWard, wardSpot.location)
+					LogPlantTry("observer", observerWard, wardSpot.location)
 					pcall(MarkEarlyWard, wardSpot)
 					bot:Action_UseAbilityOnLocation(observerWard, wardSpot.location)
 				else
 					WardMode.WardThinkActed = true
-					pcall(LogPlantTry, "observer", observerWard, wardSpot.location)
+					LogPlantTry("observer", observerWard, wardSpot.location)
 					pcall(MarkEarlyWard, wardSpot)
 					if DispenserPlant(observerWard, wardSpot.location, true) then
 						return
@@ -778,7 +778,7 @@ function WardMode.WardThink()
 				-- sentries. Which state means which mode is not documented.
 				if sentryWard:GetName() == "item_ward_dispenser" then
 					WardMode.WardThinkActed = true
-					pcall(LogPlantTry, "sentry", sentryWard, wardSpot.location)
+					LogPlantTry("sentry", sentryWard, wardSpot.location)
 					if DispenserPlant(sentryWard, wardSpot.location, false) then
 						return
 					end
@@ -789,7 +789,7 @@ function WardMode.WardThink()
 				bot._wardToggleAt = nil
 				AnnounceWard("sentry")
 				WardMode.WardThinkActed = true
-				pcall(LogPlantTry, "sentry", sentryWard, wardSpot.location)
+				LogPlantTry("sentry", sentryWard, wardSpot.location)
 				bot:Action_UseAbilityOnLocation(sentryWard, wardSpot.location + RandomVector(scatterRadius))
 				wardSpot.plant_time_sentry = DotaTime()
 				return
@@ -973,12 +973,4 @@ do
 	local Perf = require(GetScriptDirectory() .. "/lib/systems/perf")
 	GetDesire = Perf.Wrap("ward.GetDesire", GetDesire)
 	Think = Perf.Wrap("ward.Think", Think)
-end
-
-if captain then
-	local score = GetDesire
-	GetDesire = function()
-		pcall(WatchPlant)
-		return score()
-	end
 end

@@ -978,7 +978,7 @@ function Usage.SetTalkMessage()
 			Talk.chatCallbackInstalled = true
 			Fu.Role.chatListenerId = playerId
 			InstallChatCallback(function(chatEvent)
-				if aiabHook and aiabHook('chat', chatEvent, bot, Fu.Role) then return end
+				if captainEvents and captainEvents('chat', chatEvent, bot, Fu.Role) then return end
 				Usage.SetReplyHumanTime(chatEvent)
 			end)
 			print(
@@ -14458,10 +14458,6 @@ function CourierUsageThink()
 	end
 end
 function AbilityLevelUpThink()
-	if bot.aiabReconcileSkills then
-		Usage.ReconcileSkills()
-		bot.aiabReconcileSkills, bot.ohaSkillWait = nil, nil
-	end
 	if CheckArdmHeroSwap() then
 		return
 	end

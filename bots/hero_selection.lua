@@ -658,14 +658,11 @@ local function handlePosCommand(posCommand, commandText, senderId, teamPlayers)
 	end
 	local rolesBefore = PosRules.RolesText(roles)
 	local plan = PosRules.PlanSwap(roles, humans, cores, fromPos, posCommand.pos, senderSlot)
-	if Role.aiabReady then
-		print("[B1] Positions already locked")
-		return
-	end
+	if captainDraft and captainDraft.locked(Role) then return end
 	if PosRules.Apply(roles, plan) then
-		Role.aiabChanged=Role.aiabChanged or {}
-		Role.aiabChanged[teamPlayers[plan.mover]]=true
-		if plan.holder then Role.aiabChanged[teamPlayers[plan.holder]]=true end
+		if captainDraft then
+			captainDraft.onPositionChanged(Role, teamPlayers[plan.mover], plan.holder and teamPlayers[plan.holder])
+		end
 		ApplyLanesFromRoles(ownTeamKey)
 		-- Role.GetPosition re-reads Role.RoleAssignment in pre-game once its cache is empty.
 		Role.HeroPositions = {}

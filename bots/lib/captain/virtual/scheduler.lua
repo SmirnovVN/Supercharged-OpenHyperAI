@@ -1,5 +1,4 @@
 local root=GetScriptDirectory()
-local trace=require(root.."/lib/captain/virtual/trace")
 local modes=require(root.."/lib/captain/virtual/modes")
 
 -- Preserve the callback order of a native bot within one pilot tick.
@@ -29,10 +28,6 @@ return function(s,queue,shop,tactics)
             end
         end
     end
-    local function deferred(reason,command,mode)
-        trace.unavailable(s,reason)
-        return command,mode,reason
-    end
     return function(now,blocked)
         o.next=nil
         if not h:IsAlive() then
@@ -59,18 +54,18 @@ return function(s,queue,shop,tactics)
             s.courierAt=now+0.5
             if o.theCourier and not o:Live(o.theCourier) then o.theCourier=nil end
             call("courier",usage.courier)
-            if o.next then return deferred("courier",o.next) end
+            if o.next then return o.next,nil,"courier" end
         end
-        if not h:IsAlive() or blocked then return deferred(blocked or "dead") end
+        if not h:IsAlive() or blocked then return nil,nil,blocked or "dead" end
         local waiting,command=queue.tick(o,now)
-        if waiting then return deferred("queued-action",command) end
+        if waiting then return command,nil,"queued-action" end
         local purchase=call("shop",shop.tick,s,now,not not direct)
-        if purchase then return deferred("inventory-"..purchase[1],purchase) end
+        if purchase then return purchase,nil,"inventory-"..purchase[1] end
         o.next=nil
         if h:IsInvulnerable() then
-            if call("idle",s.idle,h) and o.next then return deferred("invulnerable",o.next,"idle-recovery") end
+            if call("idle",s.idle,h) and o.next then return o.next,"idle-recovery","invulnerable" end
             if s.ai.bThinkWhileInvulnerable then call("skills",s.ai.SkillsComplement) return o.next end
-            return deferred("invulnerable")
+            return nil,nil,"invulnerable"
         end
         local best,order
         if not direct then best,order=controller.choose() end
@@ -82,7 +77,7 @@ return function(s,queue,shop,tactics)
         if direct then
             -- Service actions consume their own tick. A direct order owns movement
             -- and combat so automatic casts cannot break Smoke or start a chase.
-            if o.next then return deferred("train",o.next) end
+            if o.next then return o.next,nil,"train" end
             tactics.act(s.fu.Role,h,o,s.fu)
             return o.next,"assemble","captain-call"
         end
@@ -94,25 +89,13 @@ return function(s,queue,shop,tactics)
             elseif timing and call("timing.tick",timing.Tick,h) then priority="last-hit"
             elseif call("tower",usage.tower) then priority="tower-aggro"
             elseif call("kite",usage.kite,h) then priority="kite" end
-            if priority then return deferred(priority,o.next or order,best and best.name) end
+            if priority then return o.next or order,best and best.name,priority end
             call("overlay",usage.overlay,h)
             order=o.next or order
             o.next=nil
         end
-        if o.next then
-            trace.unavailable(s,"train")
-        else
-            if now>=(s.itemAt or -999) then call("items",usage.items) end
-            if o.next then
-                trace.unavailable(s,"item-"..(o.next[4] or o.next[1]))
-            elseif h:IsSilenced() then
-                trace.unavailable(s,"silenced")
-            else
-                trace.beforeSkills(s)
-                local _,ok=call("skills",s.ai.SkillsComplement)
-                trace.afterSkills(s,ok)
-            end
-        end
+        if not o.next and now>=(s.itemAt or -999) then call("items",usage.items) end
+        if not o.next and not h:IsSilenced() then call("skills",s.ai.SkillsComplement) end
         -- AbilityUsageThink is a separate callback in SOHAI. Its nudge must
         -- not suppress an order the mode or an ability just produced.
         if not o.next and not order and call("idle",s.idle,h) and o.next then

@@ -77,7 +77,7 @@ return function(services)
         local pending=o.pending
         local supply=supplies[o.item]
         local function cancelPurchase()
-            bot.aiabResumed=true
+            bot.resumedNativeBuild=true
             local result=where and (o.title.." already "..where..".") or "Keeping paid parts."
             return stop("Purchase canceled. "..result.." Spent "..(o.spent or 0).." gold.",where)
         end
