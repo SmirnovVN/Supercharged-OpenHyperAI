@@ -290,7 +290,7 @@ function SafeAbility(ability, abilityName, heroName)
 	if ability == nil then
 		if abilityName then
 			log(
-				'[WARN] %s ability "%s" is nil (removed/renamed/innate?) â€” using safe proxy',
+				'[WARN] %s ability "%s" is nil (removed/renamed/innate?) — using safe proxy',
 				heroName or "unknown",
 				abilityName
 			)
