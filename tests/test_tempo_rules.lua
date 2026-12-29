@@ -91,6 +91,11 @@ T.test("tempo: Roshan respawn phases and the peek interval", function()
 	T.eq(due({ tripActive = true })[2], "trip-active", "a trip is running")
 	T.eq(due({ lastTripEnd = 50 })[2], "interval", "50s after the last trip")
 	T.eq(due({ lastTripEnd = 40 })[1], true, "60s after the last trip: again")
+	-- Game 087 35:27: the peek sent the pos 1 away from the base siege.
+	T.eq(due({ siege = "strength" })[1], false, "no peek while a strength push runs")
+	T.eq(due({ siege = "advantage" })[2], "siege-advantage", "nor in an advantage window")
+	T.eq(due({ siege = "their-hg" })[2], "siege-their-hg", "nor with the team on their high ground")
+	T.eq(due({ siege = "strength", phase = "dead" })[2], "phase-dead", "the phase is read first")
 end)
 
 T.test("tempo: the peeker is the nearest healthy support, else the nearest healthy bot", function()
@@ -216,6 +221,13 @@ T.test("tempo: lane / farm TP waits while an enemy hero is near us or hits our t
 	T.eq(R.LaneTpBlocked(0, true), true, "enemy heroes on our tower")
 	T.eq(R.LaneTpBlocked(0, false), false, "nobody near: the TP goes")
 	T.eq(R.LaneTpBlocked(nil, nil), false, "nothing known: the TP goes")
+	-- #388, live game 131: Huskar's push TP at 0.21 (push-gate why=alone-join desire=0.21) while the mid T2 fell.
+	T.eq(R.PushTpLow(0.21), true, "game 131 Huskar: walks")
+	T.eq(R.PushTpLow(0.16), true, "game 130 Visage t=776: walks")
+	T.eq(R.PushTpLow(R.PUSH_TP_MIN_DESIRE), false, "at the floor: the TP goes")
+	T.eq(R.PushTpLow(0.55), false, "an ordinary push (game 130 average 0.55): the TP goes")
+	T.eq(R.PushTpLow(0.78), false, "a strength push: the TP goes")
+	T.eq(R.PushTpLow(nil), true, "no desire read: walks")
 end)
 
 T.test(

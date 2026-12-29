@@ -7,9 +7,15 @@
 --   WaveWatch.Update()          rebuild the team's waves and claims when due (farm GetDesire calls it)
 --   WaveWatch.ClaimFor(bot)     the claim this bot holds (it takes it by asking): { lane, tier, loc, how, tpTo, ... }
 --   WaveWatch.EnemyCreepsNear(loc, radius)   enemy lane creeps seen near loc in the last scan
+--   WaveWatch.BaseDepth(loc, lane)           a lane wave's distance to our Ancient, and whether it is deep (2026-12-24)
+--   WaveWatch.NoteLaneFarm / PickLaneFarm / LaneFarmBy   which bot has a lane's wave (2026-12-24, game 245)
+--   WaveWatch.WalkClaim(bot)                 the claim that keeps the bot walking: no creeps, camp or rune on the way
+--   WaveWatch.FountainTower(bot, own)        the tower a bot leaving the fountain should land at (2026-12-26); it
+--                                            makes his wave claim there (kind=fountain, game 257)
 -- Logs: [SHy-FARM] wave-claim (the claimer took it), wave-result (the claim ended), wave-skip (a threat nobody takes),
 -- wave-claim-resume (the claimer is back after another mode), wave-gather-keep (a Roshan gather bot kept: the fit),
--- wave-claim-skip why=fog|danger (a TP claim refused by the danger read at its target).
+-- wave-claim-skip why=fog|danger (a TP claim refused by the danger read at its target; at=recheck: asked again on the
+-- walk), wave-claim-tp-recheck (the refused TP is allowed now), wave-skip why=split-send (the split defence sent a bot).
 local Fu = require(GetScriptDirectory() .. "/lib/func_utils")
 local DangerMap = require(GetScriptDirectory() .. "/lib/systems/danger_map")
 local Rules = require(GetScriptDirectory() .. "/lib/systems/wave_watch_rules")
@@ -295,6 +301,18 @@ local function LogBaseWindowSkip(state, lane, tier, eta, now, push, byName, held
 	)
 end
 
+-- The bot the split defence keeps on an open creep-only lane (defend_split.lua SentTo; nil: none). #333, game 245
+-- t=2191-2193: Windrunner was sent to our top T1, then this watch claimed the same creeps for Keeper of the Light. The
+-- split already counts a claim as the lane's defender; this is the other way round.
+local function SplitSent(team, lane)
+	local split = Loaded("defend_split")
+	if type(split) ~= "table" or type(split.SentTo) ~= "function" then
+		return nil
+	end
+	local ok, name = pcall(split.SentTo, team, lane)
+	return ok and name or nil
+end
+
 local function OnJob(unit, lane)
 	local mode = unit:GetActiveMode()
 	if mode == BOT_MODE_FARM then
@@ -350,7 +368,7 @@ local function EndClaim(state, lane, claim, why, now)
 	pcall(
 		print,
 		string.format(
-			"[SHy-FARM] t=%.0f %s wave-result lane=%s tier=%d cleared=%s towerHit=%d why=%s lasted=%.0f how=%s kind=%s busyMode=%s arrived=%.0f travelLimit=%.0f atWave=%d",
+			"[SHy-FARM] t=%.0f %s wave-result lane=%s tier=%d cleared=%s towerHit=%d why=%s lasted=%.0f how=%s kind=%s busyMode=%s arrived=%.0f travelLimit=%.0f atWave=%d inTime=%s",
 			now,
 			claim.byName,
 			LaneName(lane),
@@ -365,7 +383,9 @@ local function EndClaim(state, lane, claim, why, now)
 			-- Seconds from the claim to the arrival at the wave (-1: never got there).
 			claim.arrivedAt ~= nil and claim.arrivedAt - claim.at or -1,
 			Rules.TravelLimit(claim.secs),
-			math.floor(math.min(claim.lastAtWave or 99999, 99999))
+			math.floor(math.min(claim.lastAtWave or 99999, 99999)),
+			-- #333, 2026-12-24 live: "tower" marks a claim made under Rules.TowerWait.
+			tostring(claim.inTime or "-")
 		)
 	)
 end
@@ -430,6 +450,9 @@ local function TickClaims(state, waves, enemyCreeps, now)
 			towerAlive = towerAlive,
 			visible = IsLocationVisible(claim.loc),
 			seen = SeenNear(claim.loc),
+			fountain = claim.kind == "fountain",
+			-- The heroes themselves, once each (SeenNear adds DangerMap.SeenDanger, which counts them again).
+			fountainSeen = claim.kind == "fountain" and #Fu.GetLastSeenEnemiesNearLoc(claim.loc, 1600) or 0,
 		})
 		if why ~= nil then
 			EndClaim(state, lane, claim, why, now)
@@ -539,8 +562,9 @@ local function Candidates(state, team, lane, x, y, tower, now, eta, push)
 			and Fu.GetHP(member) > 0.5
 			and #(member:GetNearbyHeroes(1200, true, BOT_MODE_NONE) or {}) == 0
 		then
+			local walkDist = GetUnitToLocationDistance(member, loc)
 			local secs, how = Rules.Travel(
-				GetUnitToLocationDistance(member, loc),
+				walkDist,
 				member:GetCurrentMovementSpeed(),
 				TpReady(member),
 				towerToWave,
@@ -588,6 +612,8 @@ local function Candidates(state, team, lane, x, y, tower, now, eta, push)
 				inPush = push ~= nil and push.names[member:GetUnitName()] == true,
 				secs = secs,
 				how = how,
+				-- The walk's seconds, for a refused TP at a wave at the tower (Rules.WalkersOnly's walkTp).
+				walkSecs = Rules.Travel(walkDist, member:GetCurrentMovementSpeed(), false, 0),
 			}
 		end
 	end
@@ -622,6 +648,8 @@ local function TpCheck(tier, tower, waveLoc, bot)
 	local towerLoc = tower:GetLocation()
 	local info = {
 		missing = DangerMap.Missing(),
+		-- The fog rule counts only the missing that could reach the tower or the wave (#333, 2026-12-24 live t=1870).
+		missingNear = Rules.MissingNear(DangerMap.Enemies(), { towerLoc, waveLoc }),
 		riverSide = Rules.RiverSide(tier, DangerMap.FarSide(waveLoc)),
 		dangerTower = DangerMap.Danger(towerLoc),
 		dangerWave = DangerMap.Danger(waveLoc),
@@ -644,7 +672,7 @@ local function LogTpSkip(state, lane, tier, why, at, byName, kind, info, now)
 	pcall(
 		print,
 		string.format(
-			"[SHy-FARM] t=%.0f %s wave-claim-skip why=%s lane=%s tier=%d how=tp at=%s kind=%s missing=%d riverSide=%s danger=%d dangerTower=%d dangerWave=%d strength=%d",
+			"[SHy-FARM] t=%.0f %s wave-claim-skip why=%s lane=%s tier=%d how=tp at=%s kind=%s missing=%d missingNear=%d riverSide=%s danger=%d dangerTower=%d dangerWave=%d strength=%d",
 			now,
 			tostring(byName),
 			why,
@@ -653,10 +681,39 @@ local function LogTpSkip(state, lane, tier, why, at, byName, kind, info, now)
 			at,
 			tostring(kind),
 			info.missing or 0,
+			info.missingNear or -1,
 			tostring(info.riverSide == true),
 			info.danger or 0,
 			info.dangerTower or 0,
 			info.dangerWave or 0,
+			info.strength or 0
+		)
+	)
+end
+
+-- [SHy-FARM] tp-fog-pass (#333, 2026-12-24 live): the near count let a TP through (at the pick or the cast) that the
+-- whole missing count would refuse (Rules.TpFogPass). At most once per 10s per bot.
+local function LogFogPass(state, lane, tier, bot, info, now)
+	if not Rules.TpFogPass(info) then
+		return
+	end
+	local name = ShortName(bot)
+	state.fogPassLogAt = state.fogPassLogAt or {}
+	if now < (state.fogPassLogAt[name] or -999) then
+		return
+	end
+	state.fogPassLogAt[name] = now + 10
+	pcall(
+		print,
+		string.format(
+			"[SHy-FARM] t=%.0f %s tp-fog-pass lane=%s tier=%d missing=%d missingNear=%d danger=%d strength=%d",
+			now,
+			name,
+			LaneName(lane),
+			tier or 0,
+			info.missing or 0,
+			info.missingNear or 0,
+			info.danger or 0,
 			info.strength or 0
 		)
 	)
@@ -679,21 +736,73 @@ end
 -- Is the tower being hit? Its HP lower than at the last scan (Rules.PushPickWorth). Updates the stored HP on every
 -- scan. WasRecentlyDamagedByCreep can't answer for a tower: the engine refuses it on a unit that is not a bot
 -- ("isn't a bot!" warning, #348; docs/BOT_API_RUNTIME.md).
-local function TowerHitNow(state, lane, tower)
+-- The third value is the tower's HP lost per second over the last few scans (Rules.TowerRate; nil: no earlier scan),
+-- for the wave-skip / wave-claim towerSecs= estimate.
+local function TowerHitNow(state, lane, tower, now)
 	state.towerHp = state.towerHp or {}
 	local hp = tower:GetHealth()
 	local last = state.towerHp[lane]
-	state.towerHp[lane] = { hp = hp, name = tower:GetUnitName() }
-	if last ~= nil and last.name == tower:GetUnitName() and hp < last.hp then
-		return true, "hp"
+	local same = last ~= nil and last.name == tower:GetUnitName()
+	local samples = same and last.samples or {}
+	state.towerHp[lane] = { hp = hp, name = tower:GetUnitName(), samples = samples }
+	local rate = Rules.TowerRate(samples, hp, now)
+	if same and hp < last.hp then
+		return true, "hp", rate
 	end
-	return false, nil
+	return false, nil, rate
+end
+
+-- The tower's estimate for the logs: " towerHp= towerRate= towerSecs= wait=" (HP share, HP lost per second, seconds
+-- left at that rate, and Rules.TowerWait's limit; -1: none).
+local function TowerText(towerHp, rate, hp, wait)
+	return string.format(
+		" towerHp=%.2f towerRate=%.0f towerSecs=%.0f wait=%.0f",
+		towerHp,
+		rate or -1,
+		(rate ~= nil and rate > 0) and hp / rate or -1,
+		wait or -1
+	)
+end
+
+-- Our Ancient and lane towers for the farm's lane-wave depth (#333, 2026-12-24 decision; WaveWatch.BaseDepth), read
+-- with every scan. state.towers[lane][tier] = { x, y, alive } for T1-T3. A spot is kept after the tower falls (GetTower
+-- gives nil then), so "past our T2" still reads where the T2 stood.
+local BASE_TOWERS = nil
+local function ReadTowers(state, team)
+	BASE_TOWERS = BASE_TOWERS
+		or {
+			[LANE_TOP] = { TOWER_TOP_1, TOWER_TOP_2, TOWER_TOP_3 },
+			[LANE_MID] = { TOWER_MID_1, TOWER_MID_2, TOWER_MID_3 },
+			[LANE_BOT] = { TOWER_BOT_1, TOWER_BOT_2, TOWER_BOT_3 },
+		}
+	if state.ancient == nil then
+		local ancient = GetAncient(team)
+		if ancient ~= nil then
+			local loc = ancient:GetLocation()
+			state.ancient = { x = loc.x, y = loc.y }
+		end
+	end
+	state.towers = state.towers or {}
+	for lane, ids in pairs(BASE_TOWERS) do
+		local spots = state.towers[lane] or {}
+		state.towers[lane] = spots
+		for tier, id in ipairs(ids) do
+			local tower = id ~= nil and GetTower(team, id) or nil
+			if tower ~= nil and not tower:IsNull() and tower:IsAlive() then
+				local loc = tower:GetLocation()
+				spots[tier] = { x = loc.x, y = loc.y, alive = true }
+			elseif spots[tier] ~= nil then
+				spots[tier].alive = false
+			end
+		end
+	end
 end
 
 local function Rebuild(state, team, now)
 	local enemyCreeps = LaneCreeps(UNIT_LIST_ENEMY_CREEPS)
 	local ownCreeps = LaneCreeps(UNIT_LIST_ALLIED_CREEPS)
-	state.enemyCreeps = enemyCreeps
+	state.enemyCreeps, state.ownCreeps = enemyCreeps, ownCreeps
+	state.hitAt = state.hitAt or {}
 	local allies = {}
 	for _, hero in pairs(GetUnitList(UNIT_LIST_ALLIED_HEROES) or {}) do
 		if hero ~= nil and hero:IsAlive() and not hero:IsIllusion() then
@@ -736,9 +845,13 @@ local function Rebuild(state, team, now)
 	for _, lane in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
 		local wave = waves[lane]
 		local tower, tier = OuterTower(team, lane)
-		local towerHit, towerHitHow = false, nil
+		local towerHit, towerHitHow, towerRate = false, nil, nil
 		if tower ~= nil then
-			towerHit, towerHitHow = TowerHitNow(state, lane, tower)
+			towerHit, towerHitHow, towerRate = TowerHitNow(state, lane, tower, now)
+			-- For WaveWatch.FountainTower: when this tower last lost health.
+			if towerHit then
+				state.hitAt[lane] = { name = tower:GetUnitName(), at = now }
+			end
 		end
 		if wave ~= nil and tower ~= nil and state.claims[lane] == nil then
 			local loc = Vector(wave.x, wave.y, 0)
@@ -755,7 +868,10 @@ local function Rebuild(state, team, now)
 				farSide = DangerMap.FarSide(loc),
 			})
 			local towerHp = tower:GetHealth() / math.max(1, tower:GetMaxHealth())
-			if threat and Rules.PushDeepSkip(tier, towerHp, push.active and push.tier or nil) then
+			local sent = threat and SplitSent(team, lane) or nil
+			if sent ~= nil then
+				LogSkip(state, lane, tier, eta, "split-send", now, "by=" .. tostring(sent))
+			elseif threat and Rules.PushDeepSkip(tier, towerHp, push.active and push.tier or nil) then
 				-- #333, game 101: a healthy T1 holds its wave while the team pushes a T3 or deeper.
 				LogSkip(
 					state,
@@ -769,7 +885,11 @@ local function Rebuild(state, team, now)
 			elseif threat then
 				local candidates = Candidates(state, team, lane, wave.x, wave.y, tower, now, eta, push)
 				-- Nobody who arrives within eta + Rules.ARRIVE_SLACK: the wave is left to the defend mode (why=nobody-in-time).
-				local pick, kind, blocked = Rules.PickClaimer(candidates, eta, push)
+				-- A wave at the tower waits longer for a free bot (Rules.TowerWait; #333, 2026-12-24 live, t=1336): the
+				-- defend mode cuts a creep-only push, so nobody else comes. The Travel limit stays eta + ARRIVE_SLACK, so
+				-- a bot with a faster TP still takes it.
+				local towerWait = Rules.TowerWait(eta, towerHit, towerHp)
+				local pick, kind, blocked, inTime = Rules.PickClaimer(candidates, eta, push, towerWait)
 				-- A TP claim re-reads the danger at its target first (#333, game 120); refused, the walkers may take it.
 				-- Passed, its read goes on the wave-claim line (tpDanger=, tpMissing=).
 				local tpRead = nil
@@ -779,8 +899,9 @@ local function Rebuild(state, team, now)
 						tpRead = tpInfo
 					else
 						LogTpSkip(state, lane, tier, tpWhy, "pick", ShortName(candidates[pick].unit), kind, tpInfo, now)
-						candidates = Rules.WalkersOnly(candidates)
-						pick, kind, blocked = Rules.PickClaimer(candidates, eta, push)
+						-- At the tower a refused TP bot may still walk in within the tower's wait (towerWait).
+						candidates = Rules.WalkersOnly(candidates, towerWait ~= nil)
+						pick, kind, blocked, inTime = Rules.PickClaimer(candidates, eta, push, towerWait)
 					end
 				end
 				if pick == nil and kind == "base-window" then
@@ -814,7 +935,9 @@ local function Rebuild(state, team, now)
 						eta,
 						kind,
 						now,
-						FastestText(candidates) .. (push.active and string.format(" push=%d", push.size) or "")
+						FastestText(candidates)
+							.. (push.active and string.format(" push=%d", push.size) or "")
+							.. TowerText(towerHp, towerRate, tower:GetHealth(), towerWait)
 					)
 				else
 					local c = candidates[pick]
@@ -842,10 +965,20 @@ local function Rebuild(state, team, now)
 						towerHitHow = towerHitHow or false,
 						-- The TP check's read at the pick (#333, game 120; nil: a walk), for wave-claim.
 						tpRead = c.how == "tp" and tpRead or nil,
+						-- It walks because its TP was refused: WaveWatch.RecheckTp asks again on the way.
+						tpRefused = c.tpRefused,
+						-- Why it counted as in time (#333, 2026-12-24 live): "eta" (eta + ARRIVE_SLACK) or "tower"
+						-- (Rules.TowerWait), its limit and the tower's estimate, for wave-claim and wave-result.
+						inTime = inTime,
+						inTimeLimit = inTime == "tower" and towerWait or eta + Rules.ARRIVE_SLACK,
+						towerText = TowerText(towerHp, towerRate, tower:GetHealth(), towerWait),
 						at = now,
 						acked = false,
 					}
 					state.claims[lane] = claim
+					if claim.tpRead ~= nil then
+						LogFogPass(state, lane, tier, c.unit, claim.tpRead, now)
+					end
 				end
 			elseif why == "heroes" or why == "danger" then
 				LogSkip(state, lane, tier, eta, why, now)
@@ -886,12 +1019,143 @@ function WaveWatch.Update()
 	state = state or { claims = {}, skip = {}, skipLogAt = {}, enemyCreeps = {} }
 	WaveWatch.byTeam[team] = state
 	state.at = now
+	pcall(ReadTowers, state, team)
 	local ok, err = pcall(Rebuild, state, team, now)
 	if not ok and now >= (WaveWatch.errorLogAt or -math.huge) then
 		WaveWatch.errorLogAt = now + 30
 		pcall(print, string.format("[SHy-FARM] t=%.0f team=%d wave-watch-error %s", now, team, tostring(err)))
 	end
 	return state
+end
+
+-- Defends, pushes or goes for Roshan: the team counts on it there.
+local TEAM_JOBS = nil
+local function OnTeamJob(mode)
+	TEAM_JOBS = TEAM_JOBS
+		or {
+			[BOT_MODE_DEFEND_TOWER_TOP] = true,
+			[BOT_MODE_DEFEND_TOWER_MID] = true,
+			[BOT_MODE_DEFEND_TOWER_BOT] = true,
+			[BOT_MODE_ROSHAN] = true,
+		}
+	return TEAM_JOBS[mode] == true or PushModeLane(mode) ~= nil
+end
+-- The hold after a fountain TP to a tower (#333, game 257): Techies logged fountain-tower lane=top creeps=7 at t=1967
+-- and landed at our top T2, then a camp pick (t=1968) and the defend forecast (pre-defend lane=bot, t=1974) took him
+-- away while three creeps went on hitting the tower (tower-undefended lane=top creeps=3 heroes=0 at t=1977). The TP now
+-- makes him the lane's wave claim (kind=fountain): the farm mode keeps him on the wave (FarmMode.WaveClaimDesire,
+-- 0.9, over the forecast's 0.75 lift), the split defence counts the lane as held, and the claim ends as any claim does
+-- (Rules.ClaimEnd: cleared, tower-lost, dead, busy) or when an enemy group comes to the wave (heroes) or after
+-- Rules.FOUNTAIN_MAX seconds there (timeout). Lines: [SHy-FARM] wave-claim kind=fountain (the hold starts, on the
+-- farm desire's first ask) and wave-result kind=fountain why= (it ends).
+local function FountainClaim(state, bot, pick, now)
+	local n, sx, sy, siege = 0, 0, 0, false
+	for _, c in ipairs(state.enemyCreeps or {}) do
+		if Dist(c.x, c.y, pick.loc.x, pick.loc.y) <= OWN_RADIUS then
+			n = n + 1
+			sx, sy = sx + c.x, sy + c.y
+			siege = siege or c.siege
+		end
+	end
+	local tower = pick.tower
+	return {
+		lane = pick.lane,
+		tier = pick.tier,
+		tower = tower,
+		towerHp = tower:GetHealth(),
+		loc = n > 0 and Vector(sx / n, sy / n, 0) or pick.loc,
+		eta = 0,
+		creeps = n,
+		siege = siege,
+		unit = bot,
+		unitName = bot:GetUnitName(),
+		byName = ShortName(bot),
+		kind = "fountain",
+		pushSize = 0,
+		how = "tp",
+		secs = Rules.TP_SECONDS,
+		tpTo = tower:GetLocation(),
+		towerHitHow = "creep",
+		tpRead = pick.info,
+		inTime = "fountain",
+		inTimeLimit = Rules.TP_SECONDS + Rules.ARRIVE_SLACK,
+		towerText = string.format(" towerHp=%.2f", pick.towerHp or 0),
+		at = now,
+		acked = false,
+	}
+end
+-- Our outer tower that creeps alone are hitting, for a bot about to leave the fountain by TP (Rules.FountainTowerWhy,
+-- #333; ability_item_usage_generic.lua). own: the lane it would take. Returns the tower's location, or nil. Line, at
+-- most every 5 s per bot: [SHy-TP] fountain-tower lane= own= tier= towerHp= creeps= hitAgo= danger= missing=
+-- hold=new|own (new: the TP made the lane's wave claim, FountainClaim; own: he already holds it).
+function WaveWatch.FountainTower(bot, own)
+	if Fu.IsMeepoClone(bot) or OnTeamJob(bot:GetActiveMode()) then
+		return nil
+	end
+	local state = WaveWatch.Update()
+	local team, now = GetTeam(), DotaTime()
+	local towers = {}
+	for _, lane in ipairs({ LANE_TOP, LANE_MID, LANE_BOT }) do
+		local tower, tier = OuterTower(team, lane)
+		local hit = state.hitAt ~= nil and state.hitAt[lane] or nil
+		if tower ~= nil and hit ~= nil and hit.name == tower:GetUnitName() and now - hit.at <= Rules.FOUNTAIN_HIT then
+			local loc, claim = tower:GetLocation(), state.claims[lane]
+			local tpOk, _, info = TpCheck(tier, tower, loc, bot)
+			towers[#towers + 1] = {
+				lane = lane,
+				tier = tier,
+				loc = loc,
+				towerHp = tower:GetHealth() / math.max(1, tower:GetMaxHealth()),
+				hitAgo = now - hit.at,
+				creeps = CountNear(state.enemyCreeps, loc.x, loc.y, OWN_RADIUS),
+				own = CountNear(state.ownCreeps or {}, loc.x, loc.y, OWN_RADIUS),
+				taken = claim ~= nil and claim.unitName ~= bot:GetUnitName() or SplitSent(team, lane) ~= nil,
+				allies = DangerMap.AlliesNear(loc, Rules.ALLY_RADIUS, bot),
+				seen = SeenNear(loc),
+				tpOk = tpOk,
+				danger = info.danger,
+				missing = info.missing,
+				tower = tower,
+				info = info,
+			}
+		end
+	end
+	local index = Rules.FountainTower(towers)
+	if index == nil then
+		return nil
+	end
+	local pick = towers[index]
+	-- A claim on another lane is the bot's job: no second one.
+	local held = WaveWatch.Holds(state, bot:GetUnitName())
+	if held ~= nil and held.lane ~= pick.lane then
+		return nil
+	end
+	local hold = "own"
+	if held == nil then
+		hold = "new"
+		state.claims[pick.lane] = FountainClaim(state, bot, pick, now)
+	end
+	if now >= (bot._fountainTowerLogAt or -math.huge) then
+		bot._fountainTowerLogAt = now + 5
+		pcall(
+			print,
+			string.format(
+				"[SHy-TP] t=%.0f %s fountain-tower lane=%s own=%s tier=%d towerHp=%.2f creeps=%d hitAgo=%.0f danger=%d missing=%d hold=%s",
+				now,
+				ShortName(bot),
+				LaneName(pick.lane),
+				LaneName(own),
+				pick.tier,
+				pick.towerHp,
+				pick.creeps,
+				pick.hitAgo,
+				pick.danger or 0,
+				pick.missing or 0,
+				hold
+			)
+		)
+	end
+	return pick.loc
 end
 
 -- The claim bot holds (nil: none). Asking takes it: the first time prints [SHy-FARM] wave-claim.
@@ -910,7 +1174,7 @@ function WaveWatch.ClaimFor(bot)
 		pcall(
 			print,
 			string.format(
-				"[SHy-FARM] t=%.0f %s wave-claim lane=%s tier=%d eta=%.0f by=%s how=%s creeps=%d siege=%s dist=%d kind=%s push=%d fit=%s towerHit=%s tpDanger=%d tpMissing=%d",
+				"[SHy-FARM] t=%.0f %s wave-claim lane=%s tier=%d eta=%.0f by=%s how=%s creeps=%d siege=%s dist=%d kind=%s push=%d fit=%s towerHit=%s tpDanger=%d tpMissing=%d inTime=%s limit=%.0f secs=%.0f%s",
 				DotaTime(),
 				claim.byName,
 				LaneName(claim.lane),
@@ -927,7 +1191,12 @@ function WaveWatch.ClaimFor(bot)
 				tostring(claim.towerHitHow),
 				-- -1: a walk claim (no TP read).
 				claim.tpRead ~= nil and (claim.tpRead.danger or 0) or -1,
-				claim.tpRead ~= nil and (claim.tpRead.missing or 0) or -1
+				claim.tpRead ~= nil and (claim.tpRead.missing or 0) or -1,
+				-- #333, 2026-12-24 live: why it counted as in time, the limit, the claimer's travel seconds, the tower.
+				tostring(claim.inTime or "-"),
+				claim.inTimeLimit or -1,
+				claim.secs or -1,
+				claim.towerText or ""
 			)
 		)
 	end
@@ -944,14 +1213,86 @@ function WaveWatch.TpStillSafe(bot, claim)
 	end
 	local ok, why, info = TpCheck(claim.tier, claim.tower, claim.loc, bot)
 	if ok then
+		LogFogPass(state, claim.lane, claim.tier, bot, info, DotaTime())
 		return true
 	end
 	local now = DotaTime()
 	LogTpSkip(state, claim.lane, claim.tier, why, "cast", claim.byName, claim.kind, info, now)
+	-- A claim that began as a walk (WaveWatch.RecheckTp) walks on instead of ending.
+	if claim.tpRefused then
+		claim.how, claim.tpTo = "walk", nil
+		claim.tpRecheckAt = now + Rules.TP_RECHECK
+		return true
+	end
 	if state.claims[claim.lane] == claim then
 		EndClaim(state, claim.lane, claim, why, now)
 	end
 	return false
+end
+
+-- A claim that walks because its TP was refused at the pick asks the danger read again every Rules.TP_RECHECK seconds
+-- (#333, game 245 t=1162). Allowed, with the TP ready and still worth it (the pick's own rule, Rules.Travel): the claim
+-- becomes a TP claim, and the item_tpscroll rule casts it. mode_farm_generic.lua asks it every desire of the claim.
+-- Logs: [SHy-FARM] wave-claim-tp-recheck when it is allowed, wave-claim-skip at=recheck when it is refused again.
+function WaveWatch.RecheckTp(bot, claim)
+	local state = WaveWatch.byTeam[GetTeam()]
+	local now = DotaTime()
+	if state == nil or not Rules.TpRecheckDue(claim, now) then
+		return false
+	end
+	claim.tpRecheckAt = now + Rules.TP_RECHECK
+	local tower = claim.tower
+	if tower == nil or tower:IsNull() or not tower:IsAlive() or not TpReady(bot) then
+		return false
+	end
+	local walkDist = GetUnitToLocationDistance(bot, claim.loc)
+	local secs, how = Rules.Travel(
+		walkDist,
+		bot:GetCurrentMovementSpeed(),
+		true,
+		GetUnitToLocationDistance(tower, claim.loc),
+		Rules.ARRIVE_SLACK
+	)
+	if how ~= "tp" or GetUnitToLocationDistance(bot, tower:GetLocation()) <= Rules.TP_MIN_DIST then
+		return false
+	end
+	local ok, why, info = TpCheck(claim.tier, tower, claim.loc, bot)
+	if not ok then
+		LogTpSkip(state, claim.lane, claim.tier, why, "recheck", claim.byName, claim.kind, info, now)
+		return false
+	end
+	claim.how, claim.tpTo, claim.tpRead = "tp", tower:GetLocation(), info
+	pcall(
+		print,
+		string.format(
+			"[SHy-FARM] t=%.0f %s wave-claim-tp-recheck lane=%s tier=%d age=%.0f dist=%d secs=%.0f missingNear=%d danger=%d strength=%d",
+			now,
+			claim.byName,
+			LaneName(claim.lane),
+			claim.tier,
+			now - claim.at,
+			math.floor(walkDist),
+			secs,
+			info.missingNear or -1,
+			info.danger or 0,
+			info.strength or 0
+		)
+	)
+	return true
+end
+
+-- The claim that keeps bot walking to its wave (Rules.ClaimWalks; nil: none), and the bot's distance to the wave.
+-- mode_farm_generic.lua Think walks past lane creeps and camps for it, mode_rune_generic.lua leaves the runes.
+function WaveWatch.WalkClaim(bot)
+	local claim = WaveWatch.HeldBy(bot)
+	if not Rules.ClaimWalks(claim) or Fu.IsMeepoClone(bot) then
+		return nil, nil
+	end
+	local dist = GetUnitToLocationDistance(bot, claim.loc)
+	if dist <= Rules.AT_WAVE then
+		return nil, nil
+	end
+	return claim, dist
 end
 
 -- Enemy lane creeps seen within radius of loc in the team's last scan.
@@ -961,6 +1302,101 @@ function WaveWatch.EnemyCreepsNear(loc, radius)
 		return 0
 	end
 	return CountNear(state.enemyCreeps or {}, loc.x, loc.y, radius)
+end
+
+-- How deep a lane wave at loc is on our side (#333, 2026-12-24 decision). Returns its distance to our Ancient, and
+-- Rules.WaveDeep: past our T2 on its lane, or in a living tower's range there. lane is 1-3; for 0 or nil, the lane whose
+-- tower spots are nearest is used. It reads the team's last scan (ReadTowers), with no engine call. Before the first
+-- scan it returns nil and false.
+function WaveWatch.BaseDepth(loc, lane)
+	local state = WaveWatch.byTeam[GetTeam()]
+	if state == nil or state.ancient == nil or state.towers == nil or loc == nil then
+		return nil, false, nil
+	end
+	local depth = Dist(loc.x, loc.y, state.ancient.x, state.ancient.y)
+	local towers = lane ~= nil and state.towers[lane] or nil
+	if towers == nil then
+		local best = math.huge
+		for _, spots in pairs(state.towers) do
+			for _, spot in pairs(spots) do
+				local d = Dist(loc.x, loc.y, spot.x, spot.y)
+				if d < best then
+					best, towers = d, spots
+				end
+			end
+		end
+	end
+	towers = towers or {}
+	local atTower = false
+	for _, spot in pairs(towers) do
+		if spot.alive and Dist(loc.x, loc.y, spot.x, spot.y) <= Rules.TOWER_RANGE then
+			atTower = true
+		end
+	end
+	local t2 = towers[2]
+	local t2Depth = t2 ~= nil and Dist(t2.x, t2.y, state.ancient.x, state.ancient.y) or nil
+	local deep, why = Rules.WaveDeep(depth, t2Depth, atTower)
+	return depth, deep, why
+end
+
+-- The farm's lane waves (#333, 2026-12-24 decision): a bot that walks to a lane wave in its farm mode notes it every
+-- think (mode_farm_generic.lua Think), so the other bots of the team pick another wave or a camp instead of all walking
+-- to the one nearest our base. Only a bot whose active mode is farm notes: farm's desire runs every think in any mode,
+-- and a bot that pushes or roams must not hold a lane it never walks to.
+-- dist: the bot's distance to the wave (the nearer of two bots that pick in the same second keeps it, game 245). claim:
+-- the bot walks there for the wave watch's claim.
+local function NoteLane(bot, lane, dist, claim)
+	local state = WaveWatch.byTeam[GetTeam()]
+	if state == nil or bot == nil or lane == nil or lane < 1 then
+		return
+	end
+	state.laneFarm = state.laneFarm or {}
+	local now = DotaTime()
+	local old = state.laneFarm[lane]
+	local me = {
+		name = bot:GetUnitName(),
+		dist = dist,
+		farming = bot:GetActiveMode() == BOT_MODE_FARM,
+		claim = claim == true,
+		at = now,
+		since = now,
+	}
+	if Rules.LaneNoteHolds(old, me, now) then
+		return
+	end
+	if
+		old ~= nil
+		and old.name == me.name
+		and old.farming == me.farming
+		and now - (old.at or -999) <= Rules.LANE_GOING
+	then
+		me.since = old.since
+	end
+	state.laneFarm[lane] = me
+end
+
+function WaveWatch.NoteLaneFarm(bot, lane, dist, claim)
+	if bot ~= nil and bot:GetActiveMode() == BOT_MODE_FARM then
+		NoteLane(bot, lane, dist, claim)
+	end
+end
+
+-- The farm desire's pick of a lane wave, noted in the same frame (#333, game 245), so the next bot's desire sees it. In
+-- any mode; a pick from another mode than farm doesn't hold against a farming bot (Rules.LaneNoteHolds).
+function WaveWatch.PickLaneFarm(bot, lane, dist)
+	NoteLane(bot, lane, dist, false)
+end
+
+-- The other bot that has the lane's wave (nil: none, bot itself, or bot may take it: Rules.LaneNoteHolds). dist: bot's
+-- distance to the wave (nil: not known).
+function WaveWatch.LaneFarmBy(lane, bot, dist)
+	local state = WaveWatch.byTeam[GetTeam()]
+	local note = state ~= nil and state.laneFarm ~= nil and state.laneFarm[lane] or nil
+	if note == nil or bot == nil then
+		return nil
+	end
+	local me = { name = bot:GetUnitName(), dist = dist, farming = bot:GetActiveMode() == BOT_MODE_FARM }
+	return Rules.LaneNoteHolds(note, me, DotaTime()) and note.name or nil
 end
 
 return WaveWatch

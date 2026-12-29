@@ -24,6 +24,40 @@ function Rules.HelpCoreAllowed(goingOnSomeone, inTeamRoam)
 	return not goingOnSomeone or inTeamRoam == true
 end
 
+-- Help-core against the whole enemy group (#228, game 237 t=2742-2748): all five Radiant printed
+-- `help-core-keep target=zuus` (0.83-0.85) at Dire's mid T1 while Io's own duel rule left the same fight
+-- (`duel-leave why=fog-outnumbered allies=4 seen=4`); Puck, Techies and Io died at t=2746, Bloodseeker at t=2748, Dire
+-- lost nobody. Help-core only compared the heroes in sight near the core (enemies > allies + 1 = skip), so one fewer
+-- and five against five went on whatever the fight read. It now counts like the duel's fog count (#330's
+-- fog_fight_rules.lua: SEEN_RADIUS / LASTSEEN_RADIUS 1500, LASTSEEN_SECONDS 8, VISIBLE_SECONDS 0.5; a parallel read
+-- with main's API reads until #330 merges, without its cast sources). f:
+--   ours     our heroes within HELP_CORE_ALLY_RADIUS of the target that are not retreating (the bot counted)
+--   near     enemy heroes in sight within HELP_CORE_FOG_RADIUS of the target (the target counted)
+--   missing  enemy heroes out of sight, last seen within HELP_CORE_FOG_RADIUS of the target in the last
+--            HELP_CORE_FOG_SECONDS
+--   stronger the fight read around the core (Fu.WeAreStronger)
+-- Like DuelRules.Verdict's fog block: a lone target (no other enemy known near) has no verdict here, two or more
+-- fewer is a skip whatever the read, one fewer or as many is a skip when the read is lost. Returns the why
+-- ("fog-outnumbered" | "fog-loses") or nil to help. The radii and times are choices, not game data.
+Rules.HELP_CORE_ALLY_RADIUS = 1200
+Rules.HELP_CORE_FOG_RADIUS = 1500
+Rules.HELP_CORE_FOG_SECONDS = 8
+Rules.HELP_CORE_VISIBLE_SECONDS = 0.5
+function Rules.HelpCoreFogSkipWhy(f)
+	local foes = (f.near or 0) + (f.missing or 0)
+	if foes <= 1 then
+		return nil
+	end
+	local ours = f.ours or 1
+	if ours < foes - 1 or ours == foes - 1 and not f.stronger then
+		return "fog-outnumbered"
+	end
+	if ours == foes and not f.stronger then
+		return "fog-loses"
+	end
+	return nil
+end
+
 -- The hunt's targets that still need team roam as a mode: an enemy hero or a courier (a chase). Every other hunt
 -- target (lane creep, deny, neutral, tower, an ally to deny) is one hit on a unit next to the bot, done by the
 -- overlay without a mode change. kind = HuntKind's word in mode_team_roam_generic.lua.
@@ -107,15 +141,23 @@ function Rules.OverlaySkipWhy(s)
 end
 
 -- Modes whose Think is ours (Lua) for every hero: the last-hit overlay can hold them while it owns a hit
--- (OhaCastGuard skips their Think). Defend, item, side shop, roam, defend ally and evasive maneuvers are Valve's
--- (no Think in our files), and so is attack for the heroes not on Utils.BuggyHeroesDueToValveTooLazy. Lotus and
--- wisdom shrine have a Lua Think that does not call the guard. Names as RoamStats.ModeName.
+-- (OhaCastGuard skips their Think). Item, side shop, roam, defend ally and evasive maneuvers are Valve's (no Think in
+-- our files), and so is attack for the heroes not on Utils.BuggyHeroesDueToValveTooLazy. Lotus and wisdom shrine have
+-- a Lua Think that does not call the guard. Names as RoamStats.ModeName.
+-- #165 (games 306-318): the three defend modes have had our Think since #196 (mode_defend_tower_*_generic.lua, wrapped
+-- as DEFEND_TOWER_*_Think, so OhaCastGuard skips it), one day after this list called defend Valve's. Left out here, a
+-- snipe in defend still won team roam as a mode for one hit: team_roam:1.50(snipe) <> defend_tower_* 0.75 made ~210
+-- [SHy-FLIP] steps in those games, with 460 `snipe-path path=mode mode=defend_tower_*` lines. tower_deny_rules.lua
+-- already holds the defend modes.
 local HOLDABLE_MODES = {
 	laning = true,
 	farm = true,
 	push_tower_top = true,
 	push_tower_mid = true,
 	push_tower_bot = true,
+	defend_tower_top = true,
+	defend_tower_mid = true,
+	defend_tower_bot = true,
 	assemble = true,
 	rune = true,
 	secret_shop = true,
@@ -199,6 +241,29 @@ function Rules.SpecialUnitCap(desire, allies, enemies, retreatDesire, exempt)
 	return desire, false
 end
 
+-- An enemy ward (bot._specialUnitWhy == "ward": the deward pick or its fallback) in team roam (#165, game 276
+-- 29:21-29:25): the ward's 0.95-1.25 used to skip the HP remap that every special unit under 0.95 gets, and the
+-- outnumbered cap above let it through at 4 v 4, so Techies (hp 0.13-0.30, retreat 0.70) went retreat -> team roam
+-- 1.15 on a Dire sentry and died; Io the same second. Now a ward is 0 while retreat wants WARD_RETREAT_OFF or more,
+-- and otherwise always takes the HP remap (hp 0.1 -> 0, hp 0.8 and up -> the full desire). Returns the desire and
+-- why it is 0 ("retreat" | "low-hp") or nil. retreatDesire: retreat's last desire (nil when unknown).
+-- WARD_RETREAT_OFF is a choice (BOT_MODE_DESIRE_MODERATE), under the 0.70 Techies' retreat read at t=1761.
+Rules.WARD_RETREAT_OFF = 0.5
+Rules.WARD_HP_ZERO = 0.1
+Rules.WARD_HP_FULL = 0.8
+function Rules.WardDesire(desire, hp, retreatDesire)
+	if retreatDesire ~= nil and retreatDesire >= Rules.WARD_RETREAT_OFF then
+		return 0, "retreat"
+	end
+	local scale = ((hp or 0) - Rules.WARD_HP_ZERO) / (Rules.WARD_HP_FULL - Rules.WARD_HP_ZERO)
+	scale = math.max(0, math.min(1, scale))
+	local scaled = (desire or 0) * scale
+	if scaled <= 0 then
+		return 0, "low-hp"
+	end
+	return scaled, nil
+end
+
 -- Which special units the outnumbered cap above leaves alone, or nil to cap. specialWhy: bot._specialUnitWhy;
 -- tombstonePriority: bot._tombstonePriority (#185 / PR #188); hp: the bot's HP ratio; hitsLeft: the Tombstone's hits
 -- left (bot._tombstoneHitsLeft, nil when unknown).
@@ -276,11 +341,45 @@ end
 -- ally-first: a snipe the bot has to walk to while an allied core is closer to its swing. Games 063-067: 37 of 41
 --   snipe misses in push modes had an allied hero within 700 of the creep (hits: 20 of 30); in farm, tries with an
 --   ally went 11 hit / 19 miss against 261 / 24 alone. In range already (gap <= 0) it still swings.
+-- laning-owns: a snipe the bot has to walk to while the laning mode runs its own last-hit order (laningOwns). Game 182:
+--   6 of Wraith King's 12 laning walk-ins that never swung before 10:00 ended `walk-end why=overlay` when a snipe took
+--   the bot to another creep (`overlay-hit rule=snipe ... gap=165..298`), and those snipes missed too
+--   (`overlay-try result=miss`). The laning timing counts the walk, other hitters and the swing; the snipe has no walk
+--   model. In range (gap <= 0) the snipe still swings.
+-- laner (optional) = { laning (the laning mode is active), ranged (attack range above RANGED_LANER), backingOff (the
+--   no-wave back-off walks it out of the enemy creeps' reach: bot._noWave of lane_no_wave.lua, #387) }.
+-- no-wave-back: no snipe while the back-off runs (#71, game 186 8:19: Sniper's `no-wave-back wave=none` at t=493, then
+--   `overlay-hit rule=snipe ... gap=-181` at t=494 put him back on the enemy wave; dead at t=499).
+-- ranged-laner: no snipe at all for a ranged laner while LanerActive (the laning mode, or near its lane front in the
+--   laning phase), in range too (#71, game 186: 6 of the 15 Sniper
+--   orders before 10:00 that started more than 250 inside his range came right after an `overlay-hit rule=snipe`, gap
+--   -181..-418: the snipe hits from wherever he stands, the laning last-hit picks keep him at the range edge). The
+--   laning mode's own scan and timing take that creep.
 Rules.HUNT_GAP_MAX = 300
 Rules.ALLY_FIRST_RADIUS = 700
-function Rules.NewHitSkipWhy(rule, gap, allyGaps)
+Rules.RANGED_LANER = 300
+-- Whether the laner skips count this think (laner.laning). The laning mode, or any other mode (rune, team roam, ...)
+-- in the laning phase while the bot is within LANER_FRONT_RADIUS of its lane front. Live game 187 at 1:20: Sniper in
+-- the rune mode, still in his lane, took `overlay-hit rule=snipe ... mode=rune dist=132 gap=-419`.
+Rules.LANER_FRONT_RADIUS = 1600
+function Rules.LanerActive(laningMode, laningPhase, frontDist)
+	if laningMode then
+		return true
+	end
+	return laningPhase == true and frontDist ~= nil and frontDist <= Rules.LANER_FRONT_RADIUS
+end
+function Rules.NewHitSkipWhy(rule, gap, allyGaps, laningOwns, laner)
 	if type(rule) == "string" and string.sub(rule, 1, 5) == "hunt-" and gap > Rules.HUNT_GAP_MAX then
 		return "far"
+	end
+	if rule == "snipe" and laner ~= nil and laner.backingOff then
+		return "no-wave-back"
+	end
+	if rule == "snipe" and laner ~= nil and laner.laning and laner.ranged then
+		return "ranged-laner"
+	end
+	if rule == "snipe" and gap > 0 and laningOwns then
+		return "laning-owns"
 	end
 	if rule == "snipe" and gap > 0 then
 		for _, allyGap in ipairs(allyGaps or {}) do
@@ -288,6 +387,31 @@ function Rules.NewHitSkipWhy(rule, gap, allyGaps)
 				return "ally-first"
 			end
 		end
+	end
+	return nil
+end
+
+-- Push modes (#400, maintainer 2026-12-07: "make bots wait for last hit only for early game when laning. when pushing
+-- or defending, always hit enemy creeps or use skills to clear wave"). The overlay used to hold a pushing bot for a
+-- last hit or a deny (game vs mudbot, build 499d4dd: t=614 Death Prophet held 1.1 s in push_tower_mid on a deny of our
+-- own melee creep, t=618 a 1.3 s hold on a lane creep 297 away that missed). In a push mode it now starts only a hit
+-- that lands now: an enemy unit already in attack range (gap <= 0) that our next hit kills. Anything else stays with
+-- the push Think, which keeps hitting the wave (lowest-HP creep in range first, push.lua). Returns "push" and the
+-- detail ("deny", "walk", "wait"), or nil. modeName as RoamStats.ModeName; killsNow is asked only when it matters
+-- (a function, so the caller's damage read runs only for an in-range enemy unit).
+Rules.PUSH_MODES = { push_tower_top = true, push_tower_mid = true, push_tower_bot = true }
+function Rules.PushHitSkipWhy(modeName, deny, gap, killsNow)
+	if not Rules.PUSH_MODES[modeName] then
+		return nil
+	end
+	if deny then
+		return "push", "deny"
+	end
+	if gap > 0 then
+		return "push", "walk"
+	end
+	if not killsNow() then
+		return "push", "wait"
 	end
 	return nil
 end

@@ -8,6 +8,11 @@ local function recover(bot, actions)
 	end
 	local idleCheck = actions._idleCheck
 	local now = DotaTime()
+	local hold = actions._holdStill
+	if (hold and hold.untilAt and now < hold.untilAt) or (actions._castHoldUntil and now < actions._castHoldUntil) then
+		idleCheck.idleSince = 0
+		return false
+	end
 	if now - idleCheck.lastTime < 1.0 then
 		return false
 	end

@@ -1111,8 +1111,27 @@ if CustomLoader then
 	end
 end
 local botNames = TeamNames.generateTeams(customBotNames)
+-- The names in list order: the engine names the k-th bot of the team with the k-th name. GetBotNames runs in the
+-- lobby, before any player is on a team (game 256: GetTeamPlayers gave nothing there), so it reads no players and moves
+-- no names (maintainer, 2026-12-26: "find the lightest way to generate name when lobby is full bots. mismatch name
+-- when a human join is acceptable"). On an all-bot team with custom names the slots keep their order
+-- (HeroSelection.KeepPickOrder, why=custom-names), so slot k plays pos k and wears name k; random names carry no
+-- position, and ShufflePickOrder moves the roles under them. Line (once per team):
+-- [SHy-PICK] t= <radiant|dire> bot-names names=<name>,... (the first five)
 function GetBotNames()
-	return GetTeam() == TEAM_RADIANT and botNames.Radiant or botNames.Dire
+	local names = GetTeam() == TEAM_RADIANT and botNames.Radiant or botNames.Dire
+	if not HeroSelection._botNamesLogged then
+		HeroSelection._botNamesLogged = true
+		print(
+			string.format(
+				"[SHy-PICK] t=%.0f %s bot-names names=%s",
+				DotaTime(),
+				GetTeam() == TEAM_RADIANT and "radiant" or "dire",
+				table.concat(names, ",", 1, math.min(5, #names))
+			)
+		)
+	end
+	return names
 end
 local chatCallbackInstalled = false
 function UpdateLaneAssignments()
@@ -1141,7 +1160,35 @@ function UpdateLaneAssignments()
 		chatCallbackInstalled = true
 	end
 	assignLanes()
-	return laneAssignments[teamKey]
+	-- [SHy-ROLE] t= lanes team= slots=<slot>:<player id>:<hero>:<lane>/<role>,... (#448): the lanes handed to the engine,
+	-- when they change (checked at most every 5 s). Io's GetAssignedLane read mid in most games since 195
+	-- (`[SHy-TP] ... posLane=bot engineLane=mid`, bot in some) while her role lanes her bottom; this line tells whether this
+	-- table or the engine gives her mid (lane 1 top, 2 mid, 3 bot).
+	local lanes = laneAssignments[teamKey]
+	if lanes ~= nil and DotaTime() >= (pickState.laneLogAt or -math.huge) then
+		pickState.laneLogAt = DotaTime() + 5
+		local players = GetTeamPlayers(GetTeam()) or {}
+		local roles = Role.RoleAssignment[teamKey] or {}
+		local parts = {}
+		for slot = 1, 5 do
+			local playerId = players[slot]
+			local hero = playerId ~= nil and GetSelectedHeroName(playerId) or ""
+			parts[slot] = string.format(
+				"%d:%s:%s:%s/%s",
+				slot,
+				tostring(playerId),
+				hero ~= "" and (string.gsub(hero, "npc_dota_hero_", "")) or "-",
+				tostring(lanes[slot]),
+				tostring(roles[slot])
+			)
+		end
+		local text = table.concat(parts, ",")
+		if pickState.laneLog ~= text then
+			pickState.laneLog = text
+			print(string.format("[SHy-ROLE] t=%.0f lanes team=%s slots=%s", DotaTime(), teamKey, text))
+		end
+	end
+	return lanes
 end
 function AlignLanesBasedOnRoles(teamKey)
 	for index, role in pairs(Role.RoleAssignment[teamKey]) do

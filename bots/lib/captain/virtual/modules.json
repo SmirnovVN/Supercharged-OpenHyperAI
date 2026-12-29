@@ -1,5 +1,21 @@
 {
   "private": [
+    "lib/systems/core_dust.lua",
+    "lib/systems/hold_cover.lua",
+    "lib/systems/hold_poke.lua",
+    "lib/systems/home_detour.lua",
+    "lib/systems/lane_danger.lua",
+    "lib/systems/lane_duel_edge.lua",
+    "lib/systems/lane_follow_front.lua",
+    "lib/systems/lane_harass_reset.lua",
+    "lib/systems/lane_no_wave.lua",
+    "lib/systems/lane_pushed_rune.lua",
+    "lib/systems/lane_wait_still.lua",
+    "lib/systems/lane_walk_spot.lua",
+    "lib/systems/roshan_spells.lua",
+    "lib/systems/swarm_beetle.lua",
+    "lib/systems/tower_hold_walk.lua",
+    "lib/systems/walk_hit.lua",
     "lib/hero/special_units.lua",
     "lib/hero/hero_builder.lua",
     "lib/hero/techies.lua",
@@ -45,6 +61,7 @@
     "lib/hero/rubick_hero/*.lua"
   ],
   "native": [
+    "lib/systems/swap_probe.lua",
     "lib/hero/minion.lua",
     "lib/hero/minion_lib/*.lua",
     "lib/systems/chat_rules.lua",

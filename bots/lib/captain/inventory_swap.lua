@@ -127,6 +127,7 @@ return function(issue, log, control)
 	end
 	local function request(self, slotA, slotB)
 		local state = control or self
+		state._swapCalls = (state._swapCalls or 0) + 1
 		local forced = state._swapDespiteEnemies
 		state._swapDespiteEnemies = nil
 		-- A swap that must not wait for the 11s gap (the banner at the enemy base).
