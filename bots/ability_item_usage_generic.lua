@@ -2370,7 +2370,13 @@ end
 -- The slots ConsiderItems reads: main, backpack (Smoke only), TP scroll, neutral. Built once instead of on every
 -- item think (#52: one table less per bot per think); same slots in the same order.
 Usage.itemThinkSlots = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 16 }
-local function ConsiderItems()
+-- Self-use sustain and mobility only while avoiding combat. Do not even
+-- evaluate travel or ally rescue rules: some of them queue actions directly.
+Usage.quietItems = {
+	item_magic_wand = true, item_magic_stick = true, item_phase_boots = true,
+	item_faerie_fire = true, item_soul_ring = true, item_power_treads = true,
+}
+local function ConsiderItems(quiet)
 	Usage.SetStashItemTimeUpdate()
 	-- WD: cash Gris-Gris before other item logic (bypasses CanCastAbility).
 	if Usage.TryConsumeGrisGris and Usage.TryConsumeGrisGris() then
@@ -2427,7 +2433,7 @@ local function ConsiderItems()
 	else
 		castRangeBonus = 0
 	end
-	pcall(Usage.BannerFromBackpack)
+	if not quiet then pcall(Usage.BannerFromBackpack) end
 	-- Smoke of Deceit is castable from the backpack. Other items stay in the main slots.
 	-- Forage in the main inventory is eaten immediately. A backpack copy is swapped out and eaten.
 	-- The name is read first (#52): this loop asked "can it be cast" twice for each of the six main slots on every
@@ -2500,7 +2506,7 @@ local function ConsiderItems()
 		if ready and itemName ~= nil and ForeignItems.Check(bot, item) then
 			ready = false
 		end
-		if ready and itemName ~= nil then
+		if ready and itemName ~= nil and (not quiet or Usage.quietItems[itemName]) then
 			if Usage.ConsiderItemDesire[itemName] ~= nil and not Usage.IsItemInStash(itemName) then
 				local desire, target, castType, castReason = Usage.ConsiderItemDesire[itemName](item)
 				if desire > 0 then
@@ -15841,7 +15847,7 @@ local function MuteCloneChat()
 		)
 	)
 end
-function ItemUsageThink()
+function ItemUsageThink(quiet, disengaging)
 	-- [SHy-PERFSUM] parts= (#52): back-to-back laps, each ended by the next PerfParts.Lap or the end of the think.
 	PerfParts.Lap("trackers")
 	local _perfT0 = nil
@@ -15915,6 +15921,15 @@ function ItemUsageThink()
 	pcall(Usage.WatchDodgeResults)
 	pcall(Usage.WatchDeflectResult)
 	PartEnd("watchers", tWatch)
+	-- Keep the observers and their normal error guard while avoiding combat.
+	if quiet == true then
+		if bot:IsAlive() and not bot:IsChanneling() and not bot:IsCastingAbility() and not bot:IsUsingAbility() then
+			if not disengaging and LastHitTiming.Tick(bot) then return end
+			ConsiderItems(true)
+		end
+		_perfDone()
+		return
+	end
 	-- Last will (#48): a bot about to die casts its self-save or a disable on the attacker, before the last-hit,
 	-- deflect and kite steps below can take the frame (bots/lib/systems/last_will.lua).
 	do

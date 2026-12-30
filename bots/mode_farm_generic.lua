@@ -1157,7 +1157,14 @@ function FarmMode.DefendPingYield(desire)
 	return false
 end
 function FarmMode.SplitFarm()
-	return captainTasks and captainTasks().isFarming(Fu.Role,bot)
+	if not captainTasks then return false end
+	local _, farm, safe = captainTasks().active(Fu.Role, bot)
+	return farm or safe
+end
+function FarmMode.AvoidFights()
+	if not captainTasks then return false end
+	local _, _, safe = captainTasks().active(Fu.Role, bot)
+	return safe
 end
 function GetDesire()
 	if ShouldSkipBotThink(GetBot()) then
@@ -1217,6 +1224,11 @@ function GetDesire()
 	if bot._farmExitReason == "enemy_half_withdraw" and (bot._farmWithdrawUntil or -1) > DotaTime() then
 		bot._farmCommitUntil = nil
 		bot._farmCommitFloor = nil
+		return desire * RemapValClamped(Fu.GetHP(bot), 0.3, 0.7, 0, 1)
+	end
+	-- Keep the regular camp selection, HP and local danger checks. Team
+	-- pressure must not cancel an explicit split or send the hero back to base.
+	if FarmMode.SplitFarm() and (FarmMode.AvoidFights() or BaseSiege() == nil) then
 		return desire * RemapValClamped(Fu.GetHP(bot), 0.3, 0.7, 0, 1)
 	end
 	-- #333: a support sent out of a push group for a wave (FarmMode.WaveClaimDesire, kind=push) skips the push
@@ -1422,6 +1434,8 @@ function GetDesire()
 	return desire
 end
 function GetDesireHelper()
+	local split = FarmMode.SplitFarm()
+	local avoid = FarmMode.AvoidFights()
 	bot._farmExitReason = nil
 	bot._farmPingCheckAt = nil
 	waveSkippedNow = false
@@ -1451,7 +1465,7 @@ function GetDesireHelper()
 	-- reasons that need no farm desire decide here; the rest wait for farm's final desire (FarmMode.DefendPingYield
 	-- in GetDesire). Game 107: Huskar and Templar Assassin left farm for a mid call their defend modes never took.
 	local pingLeave, pingLane, pingTrigger = FarmDefend.ShouldLeaveFarm(bot)
-	if pingLeave then
+	if pingLeave and not split then
 		local answer, why, lane, defendDesire, defendWhy = FarmDefend.PingAnswer(bot, pingLane, pingTrigger, nil)
 		if answer then
 			FarmMode.LeaveForDefendPing(why, lane, pingTrigger, defendDesire, defendWhy, nil)
@@ -1460,10 +1474,8 @@ function GetDesireHelper()
 		bot._farmPingCheckAt, bot._farmPingCheckLane, bot._farmPingCheckTrigger = DotaTime(), pingLane, pingTrigger
 	end
 	local ancient = GetAncient(GetTeam())
-	if
-		Fu.Utils.CountEnemyHeroesOnHighGround(GetTeam()) >= 1
-		or ancient and Fu.Utils.CountEnemyHeroesNear(ancient:GetLocation(), 2500) >= 1
-	then
+	if not avoid and (Fu.Utils.CountEnemyHeroesOnHighGround(GetTeam()) >= 1
+		or ancient and Fu.Utils.CountEnemyHeroesNear(ancient:GetLocation(), 2500) >= 1) then
 		bot._farmExitReason = "enemies_on_hg"
 		MatchTrace.Decide(bot, "farm_exit", "enemies_on_hg", "leave farm: enemies on high ground / ancient", 8)
 		if FarmDefend.ClaimDecisionChat("leave_farm_base") then
@@ -1547,7 +1559,7 @@ function GetDesireHelper()
 	bot._farmWithdrawTo = nil
 	local maxDefendDesire =
 		math.max(GetDefendLaneDesire(LANE_TOP), GetDefendLaneDesire(LANE_MID), GetDefendLaneDesire(LANE_BOT))
-	if maxDefendDesire > 0.5 then
+	if not split and maxDefendDesire > 0.5 then
 		local defendLane, defendDesire = Fu.GetMostDefendLaneDesire()
 		local defendFrontLocation = GetLaneFrontLocation(GetTeam(), defendLane, 0)
 		local alliesAtFront = Fu.GetAlliesNearLoc(defendFrontLocation, 2500)
@@ -1577,17 +1589,17 @@ function GetDesireHelper()
 	if
 		not isAlive
 		or Fu.IsInLaningPhase()
-		or Fu.IsDefending(bot) and botModeDesire > BOT_MODE_DESIRE_MODERATE
+		or not split and Fu.IsDefending(bot) and botModeDesire > BOT_MODE_DESIRE_MODERATE
 		or Fu.IsDoingRoshan(bot) and isMainHero
 		or Fu.IsDoingTormentor(bot) and isMainHero
 		or DotaTime() < 50
 		or (botMode == BOT_MODE_SECRET_SHOP or botMode == BOT_MODE_RUNE or botMode == BOT_MODE_WARD or botMode == BOT_MODE_RETREAT or botMode == BOT_MODE_OUTPOST) and botModeDesire > 0
-		or #alliesAtTormentor >= 2 and bot.tormentor_state == true
-		or #alliesAtRoshan >= 2 and isRoshanAlive and isMainHero
-		or Fu.DoesTeamHaveAegis() and not Fu.IsEarlyGame() and aliveAllies >= 4
-		or FarmMode.IsUnitAroundLocation(GetAncient(GetTeam()):GetLocation(), 3200)
+		or not split and #alliesAtTormentor >= 2 and bot.tormentor_state == true
+		or not split and #alliesAtRoshan >= 2 and isRoshanAlive and isMainHero
+		or not split and Fu.DoesTeamHaveAegis() and not Fu.IsEarlyGame() and aliveAllies >= 4
+		or not avoid and FarmMode.IsUnitAroundLocation(GetAncient(GetTeam()):GetLocation(), 3200)
 		or #nearbyEnemies > 0
-		or aliveEnemies <= 1 and networthLead > 10000
+		or not split and aliveEnemies <= 1 and networthLead > 10000
 	then
 		if DotaTime() > 10 * 60 and DotaTime() > (bot._lastFarmEarlyLog or 0) + 15 then
 			bot._lastFarmEarlyLog = DotaTime()
@@ -1619,7 +1631,7 @@ function GetDesireHelper()
 	for i = 1, #GetTeamPlayers(GetTeam()) do
 		local teamMember = GetTeamMember(i)
 		if
-			bot ~= teamMember
+			not split and bot ~= teamMember
 			and Fu.IsValidHero(teamMember)
 			and Fu.IsInRange(bot, teamMember, 2000)
 			and Fu.IsRetreating(teamMember)
@@ -1645,7 +1657,7 @@ function GetDesireHelper()
 	if teamPlayers == nil then
 		teamPlayers = GetTeamPlayers(GetTeam())
 	end
-	if FarmMode.IsUnitAroundLocation(GetAncient(GetTeam()):GetLocation(), 3000) then
+	if not avoid and FarmMode.IsUnitAroundLocation(GetAncient(GetTeam()):GetLocation(), 3000) then
 		bot._farmExitReason = "enemies_at_ancient"
 		return BOT_MODE_DESIRE_NONE
 	end
@@ -1746,7 +1758,7 @@ function GetDesireHelper()
 			end
 		end
 	end
-	if Fu.DoesTeamHaveAegis() and not Fu.IsEarlyGame() and aliveAllyCount >= 4 then
+	if not split and Fu.DoesTeamHaveAegis() and not Fu.IsEarlyGame() and aliveAllyCount >= 4 then
 		bot._farmExitReason = "aegis_push"
 		return BOT_MODE_DESIRE_VERYLOW
 	end
@@ -1798,7 +1810,7 @@ function GetDesireHelper()
 			lastTeamActivityTime = DotaTime()
 		end
 	end
-	if lastTeamActivityTime > DotaTime() - 3.0 and not isCarry and not isMidlaner then
+	if not split and lastTeamActivityTime > DotaTime() - 3.0 and not isCarry and not isMidlaner then
 		bot._farmExitReason = "team_activity"
 		return BOT_MODE_DESIRE_VERYLOW
 	end
@@ -1816,7 +1828,7 @@ function GetDesireHelper()
 			end
 		end
 	end
-	if isOfflaner and Fu.IsLateGame() then
+	if not split and isOfflaner and Fu.IsLateGame() then
 		if bot:GetActiveMode() == BOT_MODE_ASSEMBLE then
 			lastAssembleTime = DotaTime()
 		end
@@ -1838,7 +1850,7 @@ function GetDesireHelper()
 	local armor = bot:GetArmor()
 	local canFarm = GetGameMode() ~= GAMEMODE_MO
 		and isTimeToFarm
-		and (not isDefending or botModeDesire < BOT_MODE_DESIRE_MODERATE)
+		and (split or not isDefending or botModeDesire < BOT_MODE_DESIRE_MODERATE)
 		and (
 			bot:GetUnitName() ~= "npc_dota_hero_lone_druid_bear"
 			or bot:HasScepter() and not Fu.IsValid(loneDruid.hero)
@@ -2024,7 +2036,7 @@ function GetDesireHelper()
 				)
 			end
 			if preferredCamp ~= nil then
-				if not Fu.Site.IsModeSuitableToFarm(bot) then
+				if not split and not Fu.Site.IsModeSuitableToFarm(bot) then
 					-- #333: the camp is kept while the bot finishes it (FarmMode.FinishHolds); FinishStep floors this.
 					if not FarmMode.FinishHolds() then
 						SetPreferredCamp(nil, "mode-not-suitable")
@@ -2090,7 +2102,7 @@ function GetDesireHelper()
 			local shouldGroup = maxDefendDesire > 0.4
 				or maxPushDesire > 0.35
 				or (Fu.IsLateGame() and aliveAllyHeroes >= 3 and aliveAllyHeroes >= aliveEnemyHeroes)
-			if shouldGroup then
+			if shouldGroup and not split then
 				bot._farmExitReason = "yield_to_push_defend"
 				MatchTrace.Decide(
 					bot,

@@ -619,6 +619,7 @@ local function NamesOf(ids)
 end
 
 local function LogDone(order, entry, why)
+	if orderBridge then orderBridge.finished(Fu.Role,order,entry,why) end
 	-- A danger back-off also prints how far the bot got from the spot (#222: did it move?).
 	-- Since 2026-12-23 (maintainer: "let's try that for now, whether 6s/1500 unit is too long/late") also how long it
 	-- backed off (held=) and the most enemy heroes seen within DANGER_RADIUS of the spot so far (enemy=, enemyAt=
@@ -1080,6 +1081,7 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked,
 		if #obey > 0 then
 			Finish("danger", "replaced")
 			state.danger = order
+			if orderBridge then orderBridge.accept(Fu.Role,order) end
 		else
 			-- It moves nobody: a tower defender near the spot may say its busy line now (DecideDangerReply).
 			DecideDangerReply(order, true)

@@ -23,7 +23,10 @@ return function(s,call,tactics)
         local best,desire,order,target=nil,0
         for _,m in ipairs(modes) do
             o.next,o.target=nil,o:Live(m.target)
-            local d=call(m.name..".desire",m.GetDesire)
+            local d
+            if not tactics.blocked or not tactics.blocked(s.fu.Role,h,m.name) then
+                d=call(m.name..".desire",m.GetDesire)
+            end
             if tactics.desire then d=tactics.desire(s.fu.Role,h,m.name,d,o) end
             if type(d)=="number" and (d>desire or d==desire and d>0 and current==m) then
                 best,desire,order,target=m,d,o.next,o.target

@@ -4,6 +4,26 @@ local function name(u) return (u:GetUnitName():gsub("^npc_dota_hero_","")) end
 return function(calls)
     local objectives=require(root.."/lib/captain/captain_objectives")(calls)
     local T={update=objectives.update,smokeParty=objectives.smokeParty}
+    function T.quiet(role,u)
+        local _,_,safe=calls.active(role,u)
+        return safe
+    end
+
+    function T.contact(u)
+        return u:WasRecentlyDamagedByAnyHero(2) or #(u:GetNearbyHeroes(1200,true,BOT_MODE_NONE) or {})>0
+    end
+
+    -- Skip combat callbacks before they select targets or queue travel.
+    -- Assemble also drives the team dispatcher, so its score still runs.
+    local combat={attack=true,team_roam=true,assemble_with_humans=true,outpost=true,roshan=true}
+    local function combatMode(mode)
+        return combat[mode] or mode:match("^defend_tower_") or mode:match("^push_tower_")
+    end
+
+    function T.blocked(role,u,mode)
+        return combatMode(mode) and T.quiet(role,u)
+    end
+
     function T.moving(role,u)
         local p=calls.active(role,u)
         if not p then return end
@@ -142,6 +162,7 @@ return function(calls)
             if mode==requested then return math.max(d,0.97) end
             return mode=="retreat" and d or math.min(d,0.9)
         end
+        if safe and (mode=="farm" or mode=="laning") and T.contact(u) then return 0 end
         if carry and (mode=="farm" or mode=="laning") then
             if d>0.1 and (mode=="farm" or context.isInLanePhase)
                 and u:GetHealth()>=0.5*u:GetMaxHealth() and not u:WasRecentlyDamagedByAnyHero(2) then
@@ -154,21 +175,15 @@ return function(calls)
             end
             return d
         end
-        if not carry and not safe then return d end
-        -- Do not pull back defenders or suppress a response once attacked.
-        if mode=="attack" or mode=="team_roam" or mode=="assemble" or mode=="retreat"
-            or mode:match("^push_tower_") then
-            if u:WasRecentlyDamagedByAnyHero(2) or u:DistanceFromFountain()<3200
-                or #(u:GetNearbyTowers(1000,false) or {})>0 then return d end
-            if mode=="retreat" then
-                -- Most heroes use Valve's opaque attack mode. Give disengagement
-                -- priority on first contact even when that mode cannot be capped.
-                if #(u:GetNearbyHeroes(1200,true,BOT_MODE_NONE) or {})>0 then return math.max(d,0.93) end
-            elseif mode=="team_roam" then
-                return math.min(d,0.35)
-            else
-                return 0
+        if safe then
+            if mode=="assemble" or combatMode(mode) then return 0 end
+            if mode=="retreat" and T.contact(u) then
+                return math.max(d,1)
             end
+        elseif carry and (mode=="assemble" or mode=="team_roam" or mode=="roshan"
+            or mode=="assemble_with_humans" or mode:match("^push_tower_")) then
+            -- A nearby fight can still win on its own merits. Never force a retreat for farm.
+            if #(u:GetNearbyHeroes(1500,true,BOT_MODE_NONE) or {})==0 then return math.min(d,0.65) end
         end
         return d
     end
