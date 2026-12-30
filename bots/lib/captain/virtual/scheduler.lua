@@ -49,7 +49,13 @@ return function(s,queue,shop,tactics)
         end
         local direct=directCall()
         local quiet=tactics.quiet(s.fu.Role,h)
-        if quiet and not s.quiet then
+        local team=o.teamOrders and o.teamOrders.state
+        local task=team and team.order
+        local entry=task and task.bots[h:GetPlayerID()]
+        local focus=entry and entry.state=="obey" and task.strict and task.id or nil
+        local switched=focus~=s.focus
+        s.focus=focus
+        if switched or quiet and not s.quiet then
             o.queue,o._lhTiming,o.target=nil,nil,nil
             controller.clear()
         end

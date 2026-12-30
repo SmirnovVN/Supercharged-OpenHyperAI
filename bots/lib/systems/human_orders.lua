@@ -62,7 +62,10 @@ local REPLY_FALLBACK_SECONDS = 1.5
 -- Seconds between two replies (maintainer, game 075: "~0.5s apart").
 local REPLY_GAP_SECONDS = Rules.REPLY_GAP_SECONDS
 
-local state = {
+-- The pilot consumes the team's accepted orders. Only native bots tick the
+-- dispatcher and own membership changes, replies and completion callbacks.
+local dispatcher = captain and captain.teamOrders
+local state = dispatcher and dispatcher.state or {
 	order = nil,
 	nextId = 0,
 	lastPingTime = nil,
@@ -299,9 +302,11 @@ end
 local ON_LANE_DISTANCE = 1200
 local ON_LANE_MIN_AMOUNT, ON_LANE_MAX_AMOUNT = 0.15, 0.85
 
-local function Candidates(loc, laneName, wantMode)
+local function Candidates(loc, laneName, wantMode, pilot)
 	local list = {}
-	for _, member in ipairs(Members(true)) do
+	local members = Members(true)
+	if pilot then members[#members + 1] = pilot end
+	for _, member in ipairs(members) do
 		local alive = member:IsAlive()
 		local onLane = false
 		if alive and laneName ~= nil and LANE_OF[laneName] ~= nil then
@@ -802,6 +807,7 @@ end
 Orders.EndOrder = EndOrder
 
 local function LeaveOrder(order, entry, why)
+	if dispatcher then return dispatcher.LeaveOrder(order, entry, why) end
 	entry.state = "done"
 	LogDone(order, entry, why)
 	for _, other in pairs(order.bots) do
@@ -817,6 +823,8 @@ local function LeaveOrder(order, entry, why)
 		StartDangerWatch(order)
 	end
 end
+
+Orders.LeaveOrder = LeaveOrder
 
 function Orders.ReplaceAssignment(id)
 	CaptainOrders.replace(id, state, LeaveOrder, EndOrder, Finish)
@@ -896,7 +904,11 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked,
 		lane = lane or found.ourLane or found.waveLane
 		building, buildingTier = building or found.ourBuilding, buildingTier or found.ourTier
 	end
-	local cands = Candidates(loc, lane, OrderMode({ kind = kind, lane = lane }))
+	local pilot
+	if strict and via ~= "chat" and found.target and (kind == "focus" or kind == "gank") then
+		pilot = orderBridge.pilot(Fu.Role, human)
+	end
+	local cands = Candidates(loc, lane, OrderMode({ kind = kind, lane = lane }), pilot)
 	if orderBridge then
 		orderBridge.candidates(Fu.Role,cands,revision,strict,state.order)
 	end
@@ -1314,7 +1326,16 @@ local function StartPingOrder(human, ping, tickBot)
 	-- force near, 3+ force all (Rules.IsInsist).
 	local prev = state.prevPing
 	local same = prev ~= nil and prev.humanId == current.humanId
-	if orderBridge and same and prev.kind ~= current.kind then same = false end
+	if orderBridge and same then
+		-- A fight can start mid-burst. Follow the hero across gank/focus
+		-- reclassification, but never combine clicks on different heroes.
+		local function heroCall(k) return k == "focus" or k == "gank" end
+		if heroCall(prev.kind) and heroCall(current.kind) then
+			same = prev.targetKey ~= nil and prev.targetKey == current.targetKey
+		else
+			same = prev.kind == current.kind
+		end
+	end
 	current.count = same and Rules.PingCount(prev, current) or 1
 	if same and current.count == 1 then
 		-- A quick ping that did not chain (game 077: pings 590-620 apart around one tower never reached count=3).
@@ -1506,6 +1527,7 @@ end
 
 -- Run by every bot from mode_assemble_generic.lua's GetDesire; the team's work happens at most every TICK_SECONDS.
 function Orders.Tick(bot)
+	if dispatcher then return end
 	if bot == nil or not bot:IsBot() or (GetGameState() ~= GAME_STATE_GAME_IN_PROGRESS
 		and not (GetGameState()==GAME_STATE_PRE_GAME and captainDraft and captainDraft.ready(Fu.Role))) then
 		return
@@ -1681,7 +1703,7 @@ local function NoteObey(bot, order, entry)
 		entry.moved = true
 		order.firstMoveAt = order.firstMoveAt or DotaTime()
 	end
-	local ack = order.acked ~= nil and Rules.ShouldAck(order.kind, order.acked, id)
+	local ack = not dispatcher and order.acked ~= nil and Rules.ShouldAck(order.kind, order.acked, id)
 	if ack then
 		order.acked[id] = true
 		local ackKey, ackFill = AckLine(order)
@@ -2222,9 +2244,11 @@ function Orders.AssembleDesire(bot)
 		end
 		return Desire(bot, order)
 	end
-	-- A bot fighting there switches through the attack mode (FocusTarget, with its spells) and is not pulled out of
-	-- its fight; this mode only brings the bots that are not fighting.
-	if (kind == "focus" or kind == "chase") and InFight(bot) then
+	-- A strict hero ping must first dislodge a different attack target. Once
+	-- hitting the requested hero, let the ordinary attack mode handle micro.
+	local switch = order.strict and (kind == "focus" or kind == "gank") and order.target
+		and bot:GetAttackTarget() ~= order.target
+	if not switch and (kind == "focus" or kind == "chase") and InFight(bot) then
 		return nil
 	end
 	if TARGET_KINDS[kind] then
@@ -2237,7 +2261,7 @@ function Orders.AssembleDesire(bot)
 		-- Already fighting it in the attack mode (with this target, FocusTarget): a lower desire keeps the attack mode,
 		-- which casts the hero's spells; the assemble mode walks to the target and hits it otherwise.
 		if
-			target ~= nil
+			not switch and target ~= nil
 			and bot:GetActiveMode() == BOT_MODE_ATTACK
 			and GetUnitToUnitDistance(bot, target) <= bot:GetAttackRange() + bot:GetCurrentMovementSpeed() * 2
 		then
@@ -2274,6 +2298,7 @@ function Orders.AssembleThink(bot)
 	local target = TARGET_KINDS[kind] and TargetOf(order) or nil
 	if target ~= nil then
 		order.loc = target:GetLocation()
+		if order.strict and (kind == "focus" or kind == "gank") then bot:SetTarget(target) end
 		if GetUnitToUnitDistance(bot, target) <= bot:GetAttackRange() + 200 then
 			bot:Action_AttackUnit(target, true)
 		elseif not TravelFar(bot, order, target:GetLocation()) then
