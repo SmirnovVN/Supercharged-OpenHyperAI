@@ -1158,13 +1158,12 @@ function FarmMode.DefendPingYield(desire)
 end
 function FarmMode.SplitFarm()
 	if not captainTasks then return false end
-	local _, farm, safe = captainTasks().active(Fu.Role, bot)
+	local _, _, _, farm, safe = captainTasks().active(Fu.Role, bot)
 	return farm or safe
 end
 function FarmMode.AvoidFights()
 	if not captainTasks then return false end
-	local _, _, safe = captainTasks().active(Fu.Role, bot)
-	return safe
+	return captainTasks().avoids(Fu.Role, bot)
 end
 function GetDesire()
 	if ShouldSkipBotThink(GetBot()) then

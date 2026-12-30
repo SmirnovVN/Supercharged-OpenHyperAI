@@ -26,7 +26,16 @@ local LastHitOverlay = require(GetScriptDirectory() .. "/lib/systems/last_hit_ov
 local function NoLog(...) if captain then print(...) end end
 local Utils = require(GetScriptDirectory() .. "/lib/systems/utils")
 local AboutRules = require(GetScriptDirectory() .. "/lib/systems/about_rules")
+function Usage.BindIntent(build)
+	if captainTasks then
+		require(GetScriptDirectory() .. "/lib/captain/intent").bind(build, function()
+			return captainTasks().avoids(Fu.Role, bot)
+		end)
+	end
+	return build
+end
 local BotBuild = captain and captain.build or dofile(GetScriptDirectory() .. "/heroes/" .. string.gsub(botName, "npc_dota_", ""))
+Usage.BindIntent(BotBuild)
 local Localization = require(GetScriptDirectory() .. "/lib/systems/localization")
 local CurseLog = require(GetScriptDirectory() .. "/lib/systems/curse_log")
 local CustomLoader = require(GetScriptDirectory() .. "/lib/systems/custom_loader")
@@ -148,7 +157,7 @@ local function ReloadBotBuild(reason)
 	log("[Reload] %s for %s, loading bots/heroes/%s", reason, botName, heroFile)
 	local loaded, build = pcall(dofile, GetScriptDirectory() .. "/heroes/" .. heroFile)
 	if loaded and build ~= nil then
-		BotBuild = build
+		BotBuild = Usage.BindIntent(build)
 		useDefaultItem = BotBuild["bDefaultItem"]
 		if build["sSkillList"] ~= nil and #build["sSkillList"] > 0 then
 			local fullSkillList = build["sSkillList"]
@@ -194,7 +203,7 @@ local function CheckArdmHeroSwap()
 			log("[ARDM] dofile FAILED for %s: %s", heroFile, build)
 		end
 		if loaded and build ~= nil and build["sSkillList"] ~= nil and #build["sSkillList"] > 0 then
-			BotBuild = build
+			BotBuild = Usage.BindIntent(build)
 			useDefaultItem = BotBuild["bDefaultItem"]
 			abilityLevelUpList = {unpack(BotBuild["sSkillList"] or {})}
 			log(
@@ -2370,13 +2379,11 @@ end
 -- The slots ConsiderItems reads: main, backpack (Smoke only), TP scroll, neutral. Built once instead of on every
 -- item think (#52: one table less per bot per think); same slots in the same order.
 Usage.itemThinkSlots = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 16 }
--- Self-use sustain and mobility only while avoiding combat. Do not even
--- evaluate travel or ally rescue rules: some of them queue actions directly.
-Usage.quietItems = {
-	item_magic_wand = true, item_magic_stick = true, item_phase_boots = true,
-	item_faerie_fire = true, item_soul_ring = true, item_power_treads = true,
-}
-local function ConsiderItems(quiet)
+function Usage.AvoidCombat()
+	return captainTasks and captainTasks().avoids(Fu.Role, bot)
+end
+
+local function ConsiderItems()
 	Usage.SetStashItemTimeUpdate()
 	-- WD: cash Gris-Gris before other item logic (bypasses CanCastAbility).
 	if Usage.TryConsumeGrisGris and Usage.TryConsumeGrisGris() then
@@ -2433,7 +2440,7 @@ local function ConsiderItems(quiet)
 	else
 		castRangeBonus = 0
 	end
-	if not quiet then pcall(Usage.BannerFromBackpack) end
+	pcall(Usage.BannerFromBackpack)
 	-- Smoke of Deceit is castable from the backpack. Other items stay in the main slots.
 	-- Forage in the main inventory is eaten immediately. A backpack copy is swapped out and eaten.
 	-- The name is read first (#52): this loop asked "can it be cast" twice for each of the six main slots on every
@@ -2506,7 +2513,7 @@ local function ConsiderItems(quiet)
 		if ready and itemName ~= nil and ForeignItems.Check(bot, item) then
 			ready = false
 		end
-		if ready and itemName ~= nil and (not quiet or Usage.quietItems[itemName]) then
+		if ready and itemName ~= nil then
 			if Usage.ConsiderItemDesire[itemName] ~= nil and not Usage.IsItemInStash(itemName) then
 				local desire, target, castType, castReason = Usage.ConsiderItemDesire[itemName](item)
 				if desire > 0 then
@@ -7985,7 +7992,7 @@ Usage.ConsiderItemDesire["item_tpscroll"] = function(item)
 		-- with the defend TP's target and reason, not to its own lane. Sniper was sent to the top T2 from the fountain and
 		-- the TP out took him to the bottom T2 (his lane by position): the TP was spent (forecast-absent why=tp-spent)
 		-- and the top fight had three of ours. Log [SHy-TP] fountain-tp why=forecast.
-		do
+		if not Usage.AvoidCombat() then
 			local forecastLane, byForecast =
 				require(GetScriptDirectory() .. "/lib/systems/defend_forecast_rules").FountainTpLane(
 					require(GetScriptDirectory() .. "/lib/systems/defend_forecast").SentLane(bot),
@@ -8249,7 +8256,7 @@ Usage.ConsiderItemDesire["item_tpscroll"] = function(item)
 		end
 		return BOT_ACTION_DESIRE_ABSOLUTE, bot._waveClaimTpTo, castType, "wave-claim"
 	end
-	if Fu.IsDefending(bot) and modeDesire > BOT_MODE_DESIRE_LOW and nearbyEnemyCount == 0 then
+	if not Usage.AvoidCombat() and Fu.IsDefending(bot) and modeDesire > BOT_MODE_DESIRE_LOW and nearbyEnemyCount == 0 then
 		local defendLane, towerLabel = LANE_MID, "tower_mid"
 		if activeMode == BOT_MODE_DEFEND_TOWER_TOP then
 			defendLane, towerLabel = LANE_TOP, "tower_top"
@@ -8416,6 +8423,7 @@ Usage.ConsiderItemDesire["item_tpscroll"] = function(item)
 	end
 	if
 		activeMode == BOT_MODE_DEFEND_ALLY
+		and not Usage.AvoidCombat()
 		and modeDesire >= BOT_MODE_DESIRE_LOW
 		and Fu.Role.CanBeSupport(botName)
 		and nearbyEnemyCount == 0
@@ -8787,7 +8795,7 @@ Usage.ConsiderItemDesire["item_tpscroll"] = function(item)
 	then
 		local enemyHeroes = Usage.TpTimed("tp:nearby-enemies", Fu.GetNearbyHeroes, bot, 1400, true, BOT_MODE_NONE)
 		-- Looked up only with no enemy hero near, the only case that reads it (#52: it asks every ally's fight).
-		local teamFightLocation = #enemyHeroes == 0 and Usage.TpTimed("tp:teamfight", Fu.GetTeamFightLocation, bot)
+		local teamFightLocation = not Usage.AvoidCombat() and #enemyHeroes == 0 and Usage.TpTimed("tp:teamfight", Fu.GetTeamFightLocation, bot)
 			or nil
 		local hasTravelBoots = false
 		if Fu.IsItemAvailable("item_travel_boots") or Fu.IsItemAvailable("item_travel_boots_2") then
@@ -8802,7 +8810,7 @@ Usage.ConsiderItemDesire["item_tpscroll"] = function(item)
 		end
 		if
 			#enemyHeroes == 0
-			and teamFightLocation ~= nil
+			and teamFightLocation
 			and GetUnitToLocationDistance(bot, teamFightLocation) > tpDistance - 1200
 			-- #328 (game 105 fix), 29:33: no TP into a fight of fewer of ours than enemy heroes (Usage.TpFightLost).
 			and not Usage.TpFightLost(teamFightLocation, hasTravelBoots)
@@ -8839,7 +8847,8 @@ Usage.ConsiderItemDesire["item_tpscroll"] = function(item)
 		end
 		local ancient = GetAncient(team)
 		if
-			bot:GetLevel() >= 15
+			not Usage.AvoidCombat()
+			and bot:GetLevel() >= 15
 			and #enemyHeroes == 0
 			and Usage.TpTimed("tp:should-farm", Fu.Role.ShouldTpToFarm)
 			and bot:DistanceFromFountain() > 2000
@@ -8990,7 +8999,7 @@ Usage.ConsiderItemDesire["item_tpscroll"] = function(item)
 		end
 		return BOT_ACTION_DESIRE_HIGH, tpLocation, castType, castReason
 	end
-	if Usage.TpTimed("tp:should-defend", Fu.Role.ShouldTpToDefend) and bot:DistanceFromFountain() > 3800 then
+	if not Usage.AvoidCombat() and Usage.TpTimed("tp:should-defend", Fu.Role.ShouldTpToDefend) and bot:DistanceFromFountain() > 3800 then
 		tpLocation = GetAncient(team):GetLocation()
 		castReason = "立即TP守家"
 		return BOT_ACTION_DESIRE_HIGH, tpLocation, castType, castReason
@@ -9009,7 +9018,7 @@ do
 		if desire ~= nil and desire > 0 and target ~= nil then
 			return desire, target, castType, castReason
 		end
-		if Usage.TpGatesClosed() or bot.healInBase or #bot:GetNearbyTowers(888, true) > 0 then
+		if Usage.AvoidCombat() or Usage.TpGatesClosed() or bot.healInBase or #bot:GetNearbyTowers(888, true) > 0 then
 			return desire, target, castType, castReason
 		end
 		local ok, landing, reason = pcall(TpCover.Consider, bot, item)
@@ -15847,7 +15856,7 @@ local function MuteCloneChat()
 		)
 	)
 end
-function ItemUsageThink(quiet, disengaging)
+function ItemUsageThink()
 	-- [SHy-PERFSUM] parts= (#52): back-to-back laps, each ended by the next PerfParts.Lap or the end of the think.
 	PerfParts.Lap("trackers")
 	local _perfT0 = nil
@@ -15921,15 +15930,6 @@ function ItemUsageThink(quiet, disengaging)
 	pcall(Usage.WatchDodgeResults)
 	pcall(Usage.WatchDeflectResult)
 	PartEnd("watchers", tWatch)
-	-- Keep the observers and their normal error guard while avoiding combat.
-	if quiet == true then
-		if bot:IsAlive() and not bot:IsChanneling() and not bot:IsCastingAbility() and not bot:IsUsingAbility() then
-			if not disengaging and LastHitTiming.Tick(bot) then return end
-			ConsiderItems(true)
-		end
-		_perfDone()
-		return
-	end
 	-- Last will (#48): a bot about to die casts its self-save or a disable on the attacker, before the last-hit,
 	-- deflect and kite steps below can take the frame (bots/lib/systems/last_will.lua).
 	do

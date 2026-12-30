@@ -67,7 +67,8 @@ return function(calls)
         local together,uncovered=true,nil
         for _,u in pairs(p.units) do
             if GetUnitToLocationDistance(u,goal)>350 then together=false end
-            if u:WasRecentlyDamagedByAnyHero(1.5) or u:WasRecentlyDamagedByTower(1.5) then
+            if (u:WasRecentlyDamagedByAnyHero(1.5) or u:WasRecentlyDamagedByTower(1.5))
+                and (not p.strict or p.kind=="smoke") then
                 return finish(role,p,name(u).." under attack. Group canceled.")
             end
             if p.kind=="smoke" then
@@ -110,7 +111,7 @@ return function(calls)
         for _,u in pairs(p.units) do
             n=n+1
             local hp=u:GetHealth()/math.max(1,u:GetMaxHealth())
-            if hp<(p.phase=="hit" and 0.35 or 0.55) then
+            if not p.strict and hp<(p.phase=="hit" and 0.35 or 0.55) then
                 return finish(role,p,p.kind..": low health on "..name(u)..".")
             end
             if GetUnitToLocationDistance(u,goal)<=850 then

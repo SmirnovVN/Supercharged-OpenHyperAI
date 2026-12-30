@@ -41,7 +41,9 @@ return function(s,call,tactics)
         o.next,o.target,o.desire=order,target,desire
         if best then
             if best~=current then call(best.name..".start",best.OnStart) end
-            call(best.name..".think",best.Think)
+            if best.name~="assemble" or not tactics.act or not tactics.act(s.fu.Role,h,o,s.fu) then
+                call(best.name..".think",best.Think)
+            end
             best.target=o:Live(o.target)
         end
         current=best

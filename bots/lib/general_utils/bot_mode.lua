@@ -28,6 +28,7 @@ local function installBotMode(Fu)
 			or mode == BOT_MODE_FARM and modeDesire > BOT_MODE_DESIRE_ABSOLUTE
 	end
 	function Fu.IsGoingOnSomeone(unit)
+		if captainTasks and unit == GetBot() and captainTasks().avoids(Fu.Role, unit) then return false end
 		if not Fu.IsUnitValid(unit) then
 			return false
 		end
@@ -182,6 +183,7 @@ local function installBotMode(Fu)
 		return #allies
 	end
 	function Fu.GetTeamFightLocation(unit)
+		if captainTasks and unit == GetBot() and captainTasks().avoids(Fu.Role, unit) then return nil end
 		if not Fu.IsUnitValid(unit) then
 			return nil
 		end

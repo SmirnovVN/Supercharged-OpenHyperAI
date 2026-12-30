@@ -17,7 +17,8 @@ return function(s,queue,shop,tactics)
     print("[B1] AI modes="..controller.count.."/"..#s.factories.modes.." items="..tostring(usage.items~=nil))
     local function directCall()
         local role=s.fu.Role
-        return role and tactics.moving(role,h)
+        local plan=role and tactics.moving(role,h)
+        if plan and plan.strict~=false then return plan end
     end
     -- SOHAI watches the attack animation each frame, independently of mode scoring.
     if timing then
@@ -70,7 +71,6 @@ return function(s,queue,shop,tactics)
         if purchase then return purchase,nil,"inventory-"..purchase[1] end
         o.next=nil
         if h:IsInvulnerable() then
-            if quiet then return nil,nil,"invulnerable" end
             if call("idle",s.idle,h) and o.next then return o.next,"idle-recovery","invulnerable" end
             if s.ai.bThinkWhileInvulnerable then call("skills",s.ai.SkillsComplement) return o.next end
             return nil,nil,"invulnerable"
@@ -89,30 +89,25 @@ return function(s,queue,shop,tactics)
             tactics.act(s.fu.Role,h,o,s.fu)
             return o.next,"assemble","captain-call"
         end
-        if quiet then
-            if not o.next and timing and not tactics.contact(h) then call("timing.tick",timing.Tick,h) end
-            if not o.next and now>=(s.itemAt or -999) then call("items",usage.items,true) end
-        else
-            local priority
-            if not o.next then
-                if call("lock",usage.lock) then priority="rune-lock"
-                elseif call("dust",usage.dust) then priority="dust"
-                elseif call("glyph",usage.glyph) then priority="glyph"
-                elseif timing and call("timing.tick",timing.Tick,h) then priority="last-hit"
-                elseif call("tower",usage.tower) then priority="tower-aggro"
-                elseif call("kite",usage.kite,h) then priority="kite" end
-                if priority then return o.next or order,best and best.name,priority end
-                call("overlay",usage.overlay,h)
-                order=o.next or order
-                o.next=nil
-            end
-            if not o.next and now>=(s.itemAt or -999) then call("items",usage.items) end
-            if not o.next and not h:IsSilenced() then call("skills",s.ai.SkillsComplement) end
-            -- AbilityUsageThink is a separate callback in SOHAI. Its nudge must
-            -- not suppress an order the mode or an ability just produced.
-            if not o.next and not order and call("idle",s.idle,h) and o.next then
-                return o.next,"idle-recovery"
-            end
+        local priority
+        if not o.next then
+            if call("lock",usage.lock) then priority="rune-lock"
+            elseif call("dust",usage.dust) then priority="dust"
+            elseif call("glyph",usage.glyph) then priority="glyph"
+            elseif timing and call("timing.tick",timing.Tick,h) then priority="last-hit"
+            elseif call("tower",usage.tower) then priority="tower-aggro"
+            elseif call("kite",usage.kite,h) then priority="kite" end
+            if priority then return o.next or order,best and best.name,priority end
+            call("overlay",usage.overlay,h)
+            order=o.next or order
+            o.next=nil
+        end
+        if not o.next and now>=(s.itemAt or -999) then call("items",usage.items) end
+        if not o.next and not h:IsSilenced() then call("skills",s.ai.SkillsComplement) end
+        -- AbilityUsageThink is a separate callback in SOHAI. Its nudge must
+        -- not suppress an order the mode or an ability just produced.
+        if not o.next and not order and call("idle",s.idle,h) and o.next then
+            return o.next,"idle-recovery"
         end
         -- SOHAI supplies only GetDesire for the native retreat mode.
         if not order and best and best.name=="retreat" then

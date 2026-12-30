@@ -537,14 +537,14 @@ end
 -- What a bot does with a forced order: "obey", or "queue" and why (it joins later): dead (on respawn), channel (a
 -- TP in progress: when it ends) or low-hp (under FORCE_MIN_HP: once back at FORCE_REJOIN_HP). A fight, a retreat or
 -- holding the base does not stop a forced bot. `c`: { state =, hp =, channeling = }.
-function Rules.ForceAnswer(c)
+function Rules.ForceAnswer(c, strict)
 	if c.state == "dead" then
 		return "queue", "dead"
 	end
 	if c.channeling then
 		return "queue", "channel"
 	end
-	if (c.hp or 1) < Rules.FORCE_MIN_HP then
+	if not strict and (c.hp or 1) < Rules.FORCE_MIN_HP then
 		return "queue", "low-hp"
 	end
 	return "obey"
@@ -552,8 +552,8 @@ end
 
 -- May a bot queued for a forced order (`why`: dead / channel / low-hp) join it now? `c`: { state =, hp =,
 -- channeling = } now.
-function Rules.ForceRejoin(why, c)
-	if Rules.ForceAnswer(c) ~= "obey" then
+function Rules.ForceRejoin(why, c, strict)
+	if Rules.ForceAnswer(c, strict) ~= "obey" then
 		return false
 	end
 	return why ~= "low-hp" or (c.hp or 1) >= Rules.FORCE_REJOIN_HP
@@ -627,12 +627,15 @@ function Rules.PickResponders(kind, cands, need, ctx)
 			if c.state == "dead" and tier ~= "force-all" then
 				answer = "far"
 			elseif forcedIn(c) then
-				answer, why = Rules.ForceAnswer(c)
+				answer, why = Rules.ForceAnswer(c, ctx.strict)
 			else
 				answer = "far"
 			end
 		else
 			answer = Rules.Answer(kind, c.state, here, c.chasing)
+			if ctx.strict and kind == "danger" and c.state ~= "dead" and not c.channeling then
+				answer = "obey"
+			end
 			if c.dist > maxDist or (kind ~= "rosh" and kind ~= "danger" and not nearRange(c)) then
 				answer = "far"
 			elseif

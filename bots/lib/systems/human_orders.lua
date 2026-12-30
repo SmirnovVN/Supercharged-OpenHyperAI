@@ -876,6 +876,16 @@ end
 -- NoteObey adds each bot that says it).
 function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked, revision)
 	tier = kind == "danger" and "ask" or (tier or "ask")
+	local strict
+	if orderBridge then
+		strict = via == "chat" or (count or 1) >= 3
+		-- The dispatcher owns one primary order. Do not evict it on a suggestion.
+		local previous = state.order
+		if kind == "danger" then previous = state.danger end
+		if not strict and previous and previous.strict and previous.untilAt > DotaTime() then
+			return previous, "refuse", "strict"
+		end
+	end
 	state.nextId = state.nextId + 1
 	local lane = found.lane
 	local building, buildingTier = found.building, found.tier
@@ -888,7 +898,7 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked,
 	end
 	local cands = Candidates(loc, lane, OrderMode({ kind = kind, lane = lane }))
 	if orderBridge then
-		orderBridge.candidates(Fu.Role,cands,via,tier,revision)
+		orderBridge.candidates(Fu.Role,cands,revision,strict,state.order)
 	end
 	local aliveAllies = 0
 	for slot = 1, #GetTeamPlayers(GetTeam()) do
@@ -920,7 +930,7 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked,
 	end
 	local need = Rules.Need(kind, facts)
 	local obey, queue, ignore, decisions =
-		Rules.PickResponders(kind, cands, need, { lane = lane, now = DotaTime(), tier = tier })
+		Rules.PickResponders(kind, cands, need, { lane = lane, now = DotaTime(), tier = tier, strict = strict })
 	facts.available = Rules.Available(decisions)
 	local checkVerdict, why = Rules.Check(kind, tier, facts)
 	if checkVerdict ~= "go" then
@@ -951,6 +961,7 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked,
 	end
 	local order = {
 		id = state.nextId,
+		strict = strict,
 		assignmentRevision = revision or (orderBridge and orderBridge.revision(Fu.Role)) or 0,
 		kind = kind,
 		via = via,
@@ -1079,6 +1090,9 @@ function Orders.Start(kind, via, human, loc, found, tickBot, tier, count, acked,
 	-- order running; an accepted one replaces it.
 	if kind == "danger" then
 		if #obey > 0 then
+			if strict then
+				for _, id in ipairs(obey) do Orders.ReplaceAssignment(id) end
+			end
 			Finish("danger", "replaced")
 			state.danger = order
 			if orderBridge then orderBridge.accept(Fu.Role,order) end
@@ -1300,6 +1314,7 @@ local function StartPingOrder(human, ping, tickBot)
 	-- force near, 3+ force all (Rules.IsInsist).
 	local prev = state.prevPing
 	local same = prev ~= nil and prev.humanId == current.humanId
+	if orderBridge and same and prev.kind ~= current.kind then same = false end
 	current.count = same and Rules.PingCount(prev, current) or 1
 	if same and current.count == 1 then
 		-- A quick ping that did not chain (game 077: pings 590-620 apart around one tower never reached count=3).
@@ -1425,7 +1440,7 @@ local function KeepOrder()
 		if entry.state == "queue" then
 			local join = false
 			if order.tier ~= "ask" and entry.why ~= "in-fight" then
-				join = Rules.ForceRejoin(entry.why, ForceFacts(entry.unit))
+				join = Rules.ForceRejoin(entry.why, ForceFacts(entry.unit), order.strict)
 			else
 				local botState = BotState(entry.unit)
 				if botState == "ok" then
@@ -1598,7 +1613,7 @@ local function DangerFor(bot)
 	end
 	-- A tower defence that took the bot during its back-off keeps it (maintainer decision, 2026-12-23: "X-ping do not
 	-- take off defend"; a bot already defending when pinged is not asked, Rules.IsDefendState).
-	if Fu.IsDefending(bot) then
+	if not order.strict and Fu.IsDefending(bot) then
 		-- Taken before it moved: it may answer the ping with its busy line, as a defender that was not asked
 		-- (DecideDangerReply).
 		if not entry.moved then
@@ -1628,7 +1643,7 @@ function Orders.ForBot(bot)
 		local why = nil
 		if not bot:IsAlive() then
 			why = "dead"
-		elseif Fu.GetHP(bot) < Rules.FORCE_MIN_HP then
+		elseif not order.strict and Fu.GetHP(bot) < Rules.FORCE_MIN_HP then
 			why = "low-hp"
 		end
 		if why ~= nil then
@@ -1737,6 +1752,8 @@ end
 -- The order's desire for this bot before a dodge (Rules.OrderDesire): a request 0.75, a forced order 0.97, fading
 -- with HP and kept under a strong retreat. A danger back-off: Rules.DangerDesire.
 local function BaseDesire(bot, order)
+	if order and order.strict then return 1.05 end
+	if order and order.strict == false then return Rules.OrderDesire("ask", Fu.GetHP(bot), RetreatDesireNow(bot)) end
 	return Rules.OrderDesire(order ~= nil and order.tier or "ask", Fu.GetHP(bot), RetreatDesireNow(bot))
 end
 
@@ -1754,6 +1771,8 @@ local DANGER_SKIP_LOG = { assemble = true }
 -- chase, farming, and roshan even already fight"). Logs, once per mode the bot is pulled out of:
 -- [SHy-PING] <hero> danger-yield id= mode=<name> des=<that mode's desire> backoff=<the back-off's> was=<state pinged>.
 local function DangerBackoff(bot, order, entry)
+	if order.strict then return 1.05 end
+	if order.strict == false then return BaseDesire(bot, order) end
 	local mode = bot:GetActiveMode()
 	local name = mode == BOT_MODE_ATTACK and "attack" or BUSY_MODE_NAMES[mode]
 	local retreatDesire = RetreatDesireNow(bot)
@@ -1783,10 +1802,11 @@ end
 function Orders.CapForOrder(bot)
 	local danger, dangerEntry = DangerFor(bot)
 	if danger ~= nil then
+		if danger.strict == false then return nil end
 		return DangerBackoff(bot, danger, dangerEntry) - 0.01
 	end
 	local order = Orders.ForBot(bot)
-	if order == nil or order.tier == "ask" or order.kind == "danger" then
+	if order == nil or order.strict == false or order.tier == "ask" or order.kind == "danger" then
 		return nil
 	end
 	return Desire(bot, order) - 0.01
@@ -1814,7 +1834,7 @@ function Orders.PushCap(bot, desire)
 		return cap
 	end
 	local order = Orders.ForBot(bot)
-	if order == nil or order.kind ~= "rosh" or not Orders.RoshBeatsPush() then
+	if order == nil or order.strict == false or order.kind ~= "rosh" or not Orders.RoshBeatsPush() then
 		return nil
 	end
 	cap = Desire(bot, order) - 0.01
@@ -1865,7 +1885,7 @@ function Orders.RoshCalled(bot)
 	if bot:GetActiveMode() == BOT_MODE_ROSHAN then
 		NoteObey(bot, order, entry)
 	end
-	return order.tier == "ask" and "ping" or "order", Desire(bot, order)
+	return (order.strict == false or order.tier == "ask") and "ping" or "order", Desire(bot, order)
 end
 
 -- The team's Roshan order, whichever bots it holds: "ping" (a Roshan ping the team agreed with), "order" (a forced
@@ -1884,7 +1904,7 @@ function Orders.TeamRoshCall()
 	if ok and team ~= nil and team ~= GetTeam() then
 		return false
 	end
-	return order.tier == "ask" and "ping" or "order"
+	return (order.strict == false or order.tier == "ask") and "ping" or "order"
 end
 
 -- A human hero (IsBot false). nil-safe; a unit with no IsBot (a stub) or one that cannot answer counts as a bot.
@@ -1979,7 +1999,7 @@ end
 -- TP_ENEMY_RADIUS it walks clear of it toward our side first; a TP that was broken is tried again once the guards
 -- allow (`order-tp-retry try=`). True when it gave the bot an action (also while it channels the TP).
 local function TravelFar(bot, order, loc)
-	if order.tier == "ask" or loc == nil then
+	if order.strict == false or order.tier == "ask" or loc == nil then
 		return false
 	end
 	-- A TP being channelled: no other order on top of it (game 079: the push Think's moves must not cancel it).
@@ -1991,7 +2011,7 @@ local function TravelFar(bot, order, loc)
 	if dist <= NEAR_WALK_DIST then
 		return false
 	end
-	local hpOk = Fu.GetHP(bot) >= Orders.LEAVE_HP
+	local hpOk = order.strict or Fu.GetHP(bot) >= Orders.LEAVE_HP
 	local entry = order.bots[bot:GetPlayerID()]
 	local enemyNear = nil
 	if hpOk and not bot:IsRooted() then
@@ -2033,7 +2053,7 @@ local function TravelFar(bot, order, loc)
 		local ahead = here + (loc - here):Normalized() * math.min(dist, Rules.WALK_AHEAD)
 		local foesAhead = #(Fu.GetLastSeenEnemiesNearLoc(ahead, Rules.WALK_FOES_RADIUS) or {})
 		local alliesWithBot = #(Fu.GetAlliesNearLoc(here, 1200) or {})
-		if Rules.WalkBlocked(foesAhead, alliesWithBot) then
+		if not order.strict and Rules.WalkBlocked(foesAhead, alliesWithBot) then
 			if DotaTime() >= (bot._orderWalkHoldLogAt or -999) then
 				bot._orderWalkHoldLogAt = DotaTime() + 5
 				Log(
@@ -2091,7 +2111,7 @@ end
 -- Think then waits).
 function Orders.TravelThink(bot, kind, lane)
 	local order = state.order
-	if order == nil or order.kind ~= kind or order.tier == "ask" or LANE_OF[order.lane] ~= lane then
+	if order == nil or order.kind ~= kind or order.strict == false or order.tier == "ask" or LANE_OF[order.lane] ~= lane then
 		return false
 	end
 	local entry = order.bots[bot:GetPlayerID()]
@@ -2172,7 +2192,7 @@ local function ChaseStopWhy(bot, order, target)
 			return "tower-dive"
 		end
 	end
-	if order.tier == "ask" and #(Fu.GetLastSeenEnemiesNearLoc(targetLoc, 1200) or {}) > allies + 1 then
+	if (order.strict == false or order.tier == "ask") and #(Fu.GetLastSeenEnemiesNearLoc(targetLoc, 1200) or {}) > allies + 1 then
 		return "outnumbered"
 	end
 	return nil
@@ -2277,7 +2297,7 @@ function Orders.AssembleThink(bot)
 			LeaveOrder(order, entry, "nothing-there")
 			return false
 		end
-		if order.tier == "ask" and dist <= vision * 1.1 and MissingEnemies() >= 2 then
+		if (order.strict == false or order.tier == "ask") and dist <= vision * 1.1 and MissingEnemies() >= 2 then
 			local allies = #(Fu.GetAlliesNearLoc(bot:GetLocation(), 1200) or {})
 			if allies <= 1 then
 				if not entry.waitLogged then

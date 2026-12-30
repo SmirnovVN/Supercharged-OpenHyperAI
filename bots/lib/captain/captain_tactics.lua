@@ -5,8 +5,8 @@ return function(calls)
     local objectives=require(root.."/lib/captain/captain_objectives")(calls)
     local T={update=objectives.update,smokeParty=objectives.smokeParty}
     function T.quiet(role,u)
-        local _,_,safe=calls.active(role,u)
-        return safe
+        local _,_,safe,_,hard=calls.active(role,u)
+        return safe and hard~=false
     end
 
     function T.contact(u)
@@ -31,7 +31,7 @@ return function(calls)
             if p.building:IsNull() or not p.building:IsAlive() then return end
             local id=u:GetPlayerID()
             local why
-            if u:GetHealth()<u:GetMaxHealth()*0.22 then why="low HP"
+            if p.strict==false and u:GetHealth()<u:GetMaxHealth()*0.22 then why="low HP"
             elseif p.building:CanBeSeen() and (p.building:IsInvulnerable() or p.building:IsAttackImmune()) then
                 why="building protected"
             end
@@ -41,6 +41,7 @@ return function(calls)
             end
             if why=="low HP" then return end
         end
+        if p.strict==false and not T.contact(u) and not p.building then return end
         if p.kind=="back" or p.point or p.kind=="group" or p.goal or p.building then return p end
     end
 
@@ -146,21 +147,31 @@ return function(calls)
     -- Preserve Valve's native attack/retreat Think when SOHAI defines no callback.
     -- A stance changes priorities. Existing safety checks still choose viable farm.
     function T.desire(role,u,mode,d,context)
-        local p,carry,safe=calls.active(role,u)
+        local p,carry,safe,hardFarm,hardSafe=calls.active(role,u)
         if not p or type(d)~="number" then return d end
-        if p.building and not T.moving(role,u) then return d end
+        if p.strict==false and (p.building or p.kind=="back") then
+            if mode=="assemble" and T.moving(role,u) then return math.max(d,0.72) end
+            return d
+        end
         if p.point or p.kind=="back" or p.kind=="group" or p.goal or p.building then
             if mode=="assemble" then
                 if u:GetActiveMode()==BOT_MODE_EVASIVE_MANEUVERS then return 0 end
                 return 0.99
             end
-            if p.building then return math.min(d,0.9) end
+            if p.strict or p.building then return math.min(d,0.9) end
             return mode=="retreat" and d or math.min(d,0.9)
         end
         if p.lane then
             local requested=(p.kind=="push" and "push" or "defend").."_tower_"..p.lane
+            if p.strict==false then
+                return mode==requested and d>0 and math.max(d,0.75) or d
+            end
             if mode==requested then return math.max(d,0.97) end
-            return mode=="retreat" and d or math.min(d,0.9)
+            return math.min(d,0.9)
+        end
+        if safe and hardSafe==false then
+            if mode=="assemble" or combatMode(mode) then return d*0.5 end
+            safe=false
         end
         if safe and (mode=="farm" or mode=="laning") and T.contact(u) then return 0 end
         if carry and (mode=="farm" or mode=="laning") then
@@ -171,7 +182,7 @@ return function(calls)
                     print("[B1] CALL farm priority id="..u:GetPlayerID().." mode="..mode)
                     p.boosted[u:GetPlayerID()]=true
                 end
-                return math.max(d,0.9)
+                return math.max(d,hardFarm==false and 0.7 or 0.9)
             end
             return d
         end
@@ -180,9 +191,9 @@ return function(calls)
             if mode=="retreat" and T.contact(u) then
                 return math.max(d,1)
             end
-        elseif carry and (mode=="assemble" or mode=="team_roam" or mode=="roshan"
+        elseif carry and hardFarm~=false and (mode=="roshan"
             or mode=="assemble_with_humans" or mode:match("^push_tower_")) then
-            -- A nearby fight can still win on its own merits. Never force a retreat for farm.
+            -- Leave local and distant combat evaluations to SOHAI.
             if #(u:GetNearbyHeroes(1500,true,BOT_MODE_NONE) or {})==0 then return math.min(d,0.65) end
         end
         return d
