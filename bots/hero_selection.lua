@@ -768,7 +768,17 @@ local function chooseHeroForSlot(slot, playerId)
 	local defaultHero = slotHeroes[slot]
 	local heroName = defaultHero
 	local forced = forcedSlot[slot] == true
-	if not forced and RandomInt(1, 5) >= 1 then
+	local proposed
+	if not forced and captainDraft and captainDraft.pick then
+		local ok, candidate = pcall(captainDraft.pick, Role, playerId, Role.RoleAssignment[ownTeamKey][slot], pool)
+		if ok and candidate and HeroSelection.CanPickRandomHero(team, candidate) then
+			proposed = candidate
+		end
+	end
+	if proposed then
+		heroName = proposed
+		print("[B1] DRAFT select id=" .. playerId .. " " .. proposed)
+	elseif not forced and RandomInt(1, 5) >= 1 then
 		local enemyPicks = getEnemyPicks()
 		local scored = scoreCandidates(team, pool, enemyPicks, slot)
 		local teamName = team == TEAM_RADIANT and "Radiant" or "Dire"
@@ -1016,6 +1026,14 @@ local function initPickTimes()
 	pickState.initialized = true
 end
 function Think()
+	if captainDraft and captainDraft.poll and GetGameState() == GAME_STATE_HERO_SELECTION then
+		local ok, err = pcall(captainDraft.poll, Role, Role.RoleAssignment[ownTeamKey],
+			positionHeroPools, forcedSlot, HeroSelection.CanPickRandomHero)
+		if not ok then
+			captainDraft.poll = nil
+			print("[B1] DRAFT unavailable " .. tostring(err))
+		end
+	end
 	MatchTrace.MatchMarker("start", "mode=" .. tostring(GetGameMode()))
 	if GetGameMode() == GAMEMODE_CM or GetGameMode() == GAMEMODE_REVERSE_CM then
 		CaptainMode.CaptainModeLogic(allHeroNames)
