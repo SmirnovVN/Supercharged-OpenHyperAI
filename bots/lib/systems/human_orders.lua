@@ -807,6 +807,7 @@ end
 Orders.EndOrder = EndOrder
 
 local function LeaveOrder(order, entry, why)
+	if order.onLeave then return order.onLeave(order, entry, why) end
 	if dispatcher then return dispatcher.LeaveOrder(order, entry, why) end
 	entry.state = "done"
 	LogDone(order, entry, why)
@@ -1654,7 +1655,8 @@ end
 -- This bot's part in the current order: the order and its entry, else nil. While the bot backs off from a danger
 -- ping (DangerFor) the order waits (the back-off, DangerBackoff, is at least a forced order's 0.97).
 function Orders.ForBot(bot)
-	local order = state.order
+	local source = dispatcher or Orders
+	local order = source.DirectedOrder and source.DirectedOrder(bot) or state.order
 	local entry = EntryOf(order, bot)
 	if entry == nil or DangerFor(bot) ~= nil then
 		return nil
