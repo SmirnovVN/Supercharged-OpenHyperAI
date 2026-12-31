@@ -41,7 +41,7 @@ return function(calls)
             end
             if why=="low HP" then return end
         end
-        if p.strict==false and not T.contact(u) and not p.building then return end
+        if p.strict==false and p.kind=="back" and not T.contact(u) then return end
         if p.kind=="back" or p.point or p.kind=="group" or p.goal or p.building then return p end
     end
 
@@ -118,7 +118,7 @@ return function(calls)
             end
         elseif p.kind=="group" then
             local owner=p.owner
-            if owner:IsNull() or not owner:IsAlive() then calls.complete(role,p,"Captain unavailable.") return true end
+            if owner:IsNull() or not owner:IsAlive() then calls.complete(role,p,"Leader unavailable.") return true end
             if owner==u then return false end
             dest=owner:GetLocation()
         elseif p.kind=="back" then
@@ -149,8 +149,8 @@ return function(calls)
     function T.desire(role,u,mode,d,context)
         local p,carry,safe,hardFarm,hardSafe=calls.active(role,u)
         if not p or type(d)~="number" then return d end
-        if p.strict==false and (p.building or p.kind=="back") then
-            if mode=="assemble" and T.moving(role,u) then return math.max(d,0.72) end
+        if p.strict==false and (p.building or p.kind=="back" or p.point or p.goal or p.kind=="group") then
+            if mode=="assemble" and u:GetActiveMode()~=BOT_MODE_EVASIVE_MANEUVERS and T.moving(role,u) then return math.max(d,0.72) end
             return d
         end
         if p.point or p.kind=="back" or p.kind=="group" or p.goal or p.building then

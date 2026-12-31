@@ -15,9 +15,9 @@ return function(calls)
 
     local function smokeBlock(plan)
         local last=memory().Get(GetTeam(),"smokeAt")
-        if last and DotaTime()-last<60 then return "Smoke attempted in the last 60s." end
+        if last and DotaTime()-last<60 then return "Smoke attempted in the last 60s.","smoke_cooldown" end
         for _,u in pairs(plan.units) do
-            if u:HasModifier(buff) then return "Already smoked." end
+            if u:HasModifier(buff) then return "Already smoked.","already_smoked" end
         end
     end
 
@@ -31,13 +31,14 @@ return function(calls)
         local units=plan.units
         local blocked
         for id,u in pairs(units) do
+            local why=danger(u)
+            if group and why then return name(u)..": "..why,"unsafe_member" end
             if smoke(u) then
-                local why=danger(u)
                 if why then blocked=name(u)..": "..why
                 elseif not plan.holder or id<plan.holder then plan.holder=id end
             end
         end
-        if not plan.holder then return blocked or "No Smoke ready in this group's active slots." end
+        if not plan.holder then return blocked or "No Smoke ready in this group's active slots.",blocked and "unsafe_holder" or "smoke_unavailable" end
         local holder=units[plan.holder]
         if not group then
             local nearby={}
